@@ -24,12 +24,18 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
-
-    return user;
+    let {password,...safe} = user
+    return safe;
   }
 
   async findByEmail(email: string) {
-    return this.usersRepository.findByEmail(email.toLowerCase());
+
+    const user = await this.usersRepository.findByEmail(email.toLowerCase())
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    
+    return user;
   }
 
   async createUser(createUserDto: CreateUserDto) {
@@ -54,12 +60,12 @@ export class UsersService {
       dateOfBirth: createUserDto.dateOfBirth,
     });
 
-     const accessToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email });
-     const refreshToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET || 'defaultRefreshSecretKey' });
+     const accessToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email },{secret: process.env.JWT_SECRET});
+     const refreshToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET });
 
     this.refreshTokenService.create({ userId: createdUser.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
-
-    return  { user: createdUser, accessToken: accessToken, refreshToken: refreshToken };
+    let {password , ...safe} = createdUser
+    return  { user: safe, accessToken: accessToken, refreshToken: refreshToken };
   }
 
 

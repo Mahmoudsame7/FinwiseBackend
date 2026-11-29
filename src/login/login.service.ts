@@ -13,7 +13,7 @@ export class LoginService {
   constructor(private readonly usersService: UsersService,private readonly jwtService: JwtService,private readonly refreshTokenService: RefreshTokenService) {}
   
   async login(loginDto: LoginRequestDto) {
-     console.log(loginDto)
+     
      const user = await this.usersService.findByEmail(loginDto.email);
 
       if (!user) {
@@ -26,12 +26,12 @@ export class LoginService {
     }
    
 
-    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email });
-    const refreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET || 'defaultRefreshSecretKey' });
+    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email},{secret: process.env.JWT_SECRET  });
+    const refreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET });
 
     this.refreshTokenService.create({ userId: user.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
-
-    return  { user: user, accessToken: accessToken, refreshToken: refreshToken };
+    let {password , ...safe} = user
+    return  { user: safe, accessToken: accessToken, refreshToken: refreshToken };
   }
 
   async refreshToken(userId: string, refreshToken: string) {
@@ -57,8 +57,8 @@ export class LoginService {
     // console.log('Stored Refresh Token:', storedRefreshToken);
     // this.refreshTokenService.remove(storedRefreshToken);
 
-    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email });
-    const newRefreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET || 'defaultRefreshSecretKey' });
+    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email },{secret: process.env.JWT_SECRET});
+    const newRefreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET });
 
     console.log('New Refresh Token:', newRefreshToken);
     this.refreshTokenService.create({ userId: user.id, refreshToken: newRefreshToken, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });

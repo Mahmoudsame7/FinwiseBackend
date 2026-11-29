@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  UseGuards,
   UsePipes
 } from '@nestjs/common';
 
 import { UsersService } from './user.service';
 import { CreateUserDto, createUserSchema, UpdateUserDto } from './dto/create-user.dto';
 import { ValidationPipe } from '../Utilities/validation.pipe';
+import { Authorize } from 'src/Utilities/Guards/authorize.guard';
 
 @Controller('users')
 export class UsersController {
@@ -27,6 +29,7 @@ export class UsersController {
   }
 
   @Get(':id')
+  @UseGuards(Authorize)
   findById(
     @Param('id') id: string,
   ) {

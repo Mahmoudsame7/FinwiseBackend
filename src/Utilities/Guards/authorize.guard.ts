@@ -35,7 +35,7 @@ export class Authorize implements CanActivate {
     }
 
     try {
-      const decoded = this.jwtService.verify(token, { secret: process.env.JWT_SECRET || 'defaultSecretKey' });
+      const decoded = this.jwtService.verify(token, { secret: process.env.JWT_SECRET });
       request.user = decoded;
 
       
