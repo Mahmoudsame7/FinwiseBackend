@@ -61,8 +61,8 @@ Files: [src/user/](../src/user/)
 | Method | Route | Auth | Description |
 |---|---|---|---|
 | `POST` | `/users` | none | Register a new user |
-| `GET` | `/users/:id` | none | Get a user by id |
-| `PATCH` | `/users/:id` | none | Update a user |
+| `GET` | `/users/:id` | access token | Get a user by id (password hash removed) |
+| `PATCH` | `/users/:id` | none | Update a user (password hash removed) |
 
 **Register** — body validated by `createUserSchema`:
 
@@ -80,9 +80,9 @@ Files: [src/user/](../src/user/)
 Behavior:
 - Rejects a duplicate email with `409 Email already exists`.
 - Lowercases the email and hashes the password with bcrypt (cost 12).
-- Logs the user in immediately: returns `{ user, accessToken, refreshToken }` and stores the refresh token.
+- Logs the user in immediately: returns `{ user, accessToken, refreshToken }` (without `password`) and stores the refresh token.
 
-**Update** — any subset of the register fields. Checks the new email is not taken and re-hashes a new password. Returns `404` if the user does not exist.
+**Update** — any subset of the register fields. Checks the new email is not taken and re-hashes a new password. Returns `404 User not found` if the user does not exist.
 
 ## 2. Login and JWT authentication
 
@@ -93,14 +93,14 @@ Files: [src/login/](../src/login/), [src/refresh-token/](../src/refresh-token/),
 | `POST` | `/login` | none | Log in with email + password |
 | `POST` | `/login/refresh-token` | refresh token in body | Get a new access/refresh token pair |
 
-**Login** — body `{ "email": "...", "password": "..." }`. Looks up the user by lowercase email, compares with bcrypt, and returns `{ user, accessToken, refreshToken }`. Wrong email or password both return `404 Invalid credentials`.
+**Login** — body `{ "email": "...", "password": "..." }`. Looks up the user by lowercase email, compares with bcrypt, and returns `{ user, accessToken, refreshToken }`; `user` has the password hash removed. An unknown email and a wrong password both return `401 Invalid credentials` and take the same time: for an unknown email the password is compared against a dummy bcrypt hash (same cost, 12), so response timing doesn't reveal whether an email is registered.
 
 **Tokens**
 
-| Token | Secret (env var, fallback) | Lifetime | Payload |
+| Token | Secret (env var) | Lifetime | Payload |
 |---|---|---|---|
-| Access | `JWT_SECRET` (`defaultSecretKey`) | 1 minute | `{ userId, email }` |
-| Refresh | `JWT_REFRESH_SECRET` (`defaultRefreshSecretKey`) | 5 minutes | `{ userId, email }` |
+| Access | `JWT_SECRET` | 1 minute | `{ userId, email }` |
+| Refresh | `JWT_REFRESH_SECRET` | 5 minutes | `{ userId, email }` |
 
 Each refresh token issued is saved in `refresh_tokens` with its expiry.
 
@@ -183,6 +183,8 @@ Files: [src/transaction/](../src/transaction/) — all routes require a bearer t
 }
 ```
 
+All fields except `note` are required. `accountId` and `categoryId` must be valid UUIDs, `title` must be non-empty, `amount` must be a positive **integer** (the `amount` and `balance` columns are `integer`), and `transactionTime` must be a parseable date. Anything else returns `400 Validation failed`. **Update** (`UpdateTransactionSchema`) accepts any subset of these fields with the same rules; only `note` can be set to `null`.
+
 **Balance bookkeeping** — create, update and delete each run inside one database transaction, so the balance and the transaction row change together or not at all:
 
 - **Create:** verifies the account belongs to the caller, then adds `amount` to the balance for income or subtracts it for expense.
@@ -263,27 +265,27 @@ The `product` module is a Nest learning scaffold (returns placeholder strings) a
 - **Vercel:** [vercel.json](../vercel.json) routes every request to [api/index.ts](../api/index.ts), which boots the Nest app once per cold start on an Express adapter with CORS enabled.
 - `src/app.datasource.ts` is a TypeORM CLI data source for migrations (`src/migrations/`); no migrations exist yet.
 
-Environment variables read: `PORT`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DATABASE_URL` (Vercel log only; the commented-out production DB config uses it).
+Environment variables are loaded from `.env` (git-ignored) by `ConfigModule.forRoot()`: `PORT`, `DATABASE_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DATABASE_URL` (Vercel log only; the commented-out production DB config uses it).
 
 ---
 
 ## Known issues
 
-Found while documenting; none of these were changed.
+Found while documenting. Fixed since: secrets moved to `.env` (no JWT secret fallbacks left), the password hash is stripped from every user response, and login returns the same response, with the same timing, for an unknown email and a wrong password.
 
 **Security**
-- The Postgres password is hard-coded in [app.module.ts](../src/app.module.ts), and a Google GenAI API key sits in a comment in [transaction.service.ts](../src/transaction/transaction.service.ts). Both should move to env vars, and the API key should be rotated since it is in git history.
-- JWT secrets fall back to well-known defaults if the env vars are unset.
-- `GET /users/:id` and `PATCH /users/:id` have no auth guard — anyone can read or change any user. Login, registration and `GET /users/:id` responses include the bcrypt password hash.
+- An old Postgres password is still in git history (commented out in `app.module.ts` in commits `f11ec6d` and `6e6d371`), and the repo has a GitHub remote. Change that database password if it is still in use.
+- `GET /users/:id` requires a token but does not check that the caller is that user, so any logged-in user can read any other user. `PATCH /users/:id` has no auth guard at all, so anyone can change any user.
+- `POST /users` returns `409 Email already exists`, which reveals whether an email is registered. Neither `/login` nor `/users` is rate-limited, so both can be hit with unlimited guesses.
 - `POST /refresh-token` (the `RefreshTokenController`) is unauthenticated and lets anyone insert rows into `refresh_tokens`.
 - Category routes have no auth.
 - `/login` body validation is commented out.
 
 **Correctness**
-- `GET /transaction/month-summary` joins transactions by date before filtering by user, so its totals include **every user's** transactions.
-- `AccountService.update` / `remove` `return` a `NotFoundException` instead of throwing it, so a missing account responds `200` with an error object.
-- `CreateTransactionSchema` marks every field optional/nullable, but `title`, `amount`, `type`, `categoryId`, `transactionTime` and `accountId` are required by the database, so bad input surfaces as a `500` instead of a `400`.
+
+Fixed since: `GET /transaction/month-summary` now only counts the caller's transactions, `AccountService.update` / `remove` throw `NotFoundException`, `LoginService.refreshToken` checks for a missing token before using it, and `CreateTransactionSchema` now requires the NOT NULL fields and checks UUIDs, integer amounts and dates, so bad input returns `400` instead of `500`.
+
+- `transactions.amount` and `accounts.balance` are `integer` columns (`@Column()` on a `number`), so amounts with decimals like `12.50` can't be stored. Changing them to `decimal` is a schema change under `synchronize: true`.
 - `RefreshToken.userId` is declared with `@PrimaryGeneratedColumn`, making it part of a composite primary key.
-- `LoginService.refreshToken` reads `storedRefreshToken.expiresAt` in a `console.log` before the null check, so an unknown token causes a `500`.
 - `POST /transaction/sms` never returns a response body.
 - `synchronize: true` can drop or alter columns in production; migrations are safer.

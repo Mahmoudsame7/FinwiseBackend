@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { LoginRequestDto } from './dto/loginRequest.dto';
 import * as bcrypt from 'bcrypt';
 import { UsersService } from '../user/user.service';
@@ -6,6 +6,8 @@ import { RefreshTokenService } from '../refresh-token/refresh-token.service';
 import { JwtService } from '@nestjs/jwt';
 import { RefreshRefreshTokenDto } from '../refresh-token/dto/refresh-refresh-token.dto';
 
+
+const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', 12);
 
 @Injectable()
 export class LoginService {
@@ -15,16 +17,12 @@ export class LoginService {
   async login(loginDto: LoginRequestDto) {
      
      const user = await this.usersService.findByEmail(loginDto.email);
+    const passwordMatch = await bcrypt.compare(loginDto.password, user?.password ?? DUMMY_HASH);
 
-      if (!user) {
-      throw new NotFoundException('Invalid credentials');
+    if (!user || !passwordMatch) {
+       throw new UnauthorizedException('Invalid credentials');
     }
-     const passwordMatch = await bcrypt.compare(loginDto.password, user.password);
-
-     if (!passwordMatch) {
-      throw new NotFoundException('Invalid credentials');
-    }
-   
+        
 
     const accessToken = this.jwtService.sign({ userId: user.id,email: user.email},{secret: process.env.JWT_SECRET  });
     const refreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET });
@@ -47,10 +45,9 @@ export class LoginService {
 
     const storedRefreshToken = await this.refreshTokenService.findOne(refreshToken);
 
-    console.log(storedRefreshToken.expiresAt)
-    console.log(new Date())
+ 
     
-    if (!storedRefreshToken || storedRefreshToken.expiresAt < new Date()) {
+    if (!storedRefreshToken || storedRefreshToken?.expiresAt < new Date()) {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 

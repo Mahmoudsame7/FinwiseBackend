@@ -38,7 +38,7 @@ export class Refresh implements CanActivate {
     
  
     try {
-      const decoded = this.jwtService.verify(refreshTokenDto.refreshToken, { secret: process.env.JWT_REFRESH_SECRET || 'defaultRefreshSecretKey' });
+      const decoded = this.jwtService.verify(refreshTokenDto.refreshToken, { secret: process.env.JWT_REFRESH_SECRET });
       request.user = decoded;
     
     } catch (err) {

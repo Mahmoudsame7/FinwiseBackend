@@ -222,14 +222,14 @@ SELECT
 
 FROM weeks w
 
+LEFT JOIN accounts a
+  ON a."userId" = $1
+
 LEFT JOIN transactions t
-  ON (
+  ON t."accountId" = a.id
+  AND (
     t."transactionTime" AT TIME ZONE 'Africa/Cairo'
   )::date BETWEEN w.week_start AND w.week_end
-
-LEFT JOIN accounts a
-  ON a.id = t."accountId"
-  AND a."userId" = $1
 
 GROUP BY
   w.week_start,

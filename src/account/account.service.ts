@@ -67,7 +67,7 @@ export class AccountService {
     const account = await this.accountsRepository.findUserAccount(userId,accountId)
     
     if(!account){
-      return new NotFoundException('Account not found')
+      throw new NotFoundException('Account not found')
     }
 
     return this.accountsRepository.update(userId,accountId,updateAccountDto)
@@ -77,7 +77,7 @@ export class AccountService {
     const account = await this.accountsRepository.findUserAccount(userId,accountId)
     
     if(!account){
-      return new NotFoundException('Account not found')
+      throw new NotFoundException('Account not found')
     }
 
     return this.accountsRepository.remove(accountId)

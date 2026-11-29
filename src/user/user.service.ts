@@ -9,6 +9,8 @@ import { UpdateUserDto,CreateUserDto } from './dto/create-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { RefreshTokenService } from '../refresh-token/refresh-token.service';
 
+
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -17,6 +19,8 @@ export class UsersService {
     private readonly refreshTokenService: RefreshTokenService
 
   ) {}
+
+  
 
   async findById(id: string) {
     const user = await this.usersRepository.findById(id);
@@ -31,10 +35,7 @@ export class UsersService {
   async findByEmail(email: string) {
 
     const user = await this.usersRepository.findByEmail(email.toLowerCase())
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-    
+      
     return user;
   }
 
@@ -46,7 +47,7 @@ export class UsersService {
     }
 
 
-     const passwordHash = await bcrypt.hash(
+    const passwordHash = await bcrypt.hash(
       createUserDto.password,
       12,
     );
@@ -109,7 +110,8 @@ async updateUser(
     throw new NotFoundException('User not found');
   }
 
-  return updatedUser;
+  const {password,...safe} = updatedUser;
+  return safe;
 }
 
   

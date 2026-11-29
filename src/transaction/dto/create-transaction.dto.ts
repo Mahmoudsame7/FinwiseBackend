@@ -11,14 +11,19 @@ export enum TransactionPeriod {
 }
 
 
+// Required fields match the NOT NULL columns on `transactions`.
+// accountId/categoryId are uuid columns and amount is an integer column,
+// so bad values are rejected here with a 400 instead of failing in Postgres with a 500.
 export const CreateTransactionSchema = z.object({
-    accountId: z.string().nullable().optional(),
-    title: z.string().nullable().optional(),
-    amount: z.number().positive().nullable().optional(),
-    type: z.enum(TransactionType).nullable().optional(),
-    categoryId: z.string().nullable().optional(),
-    note: z.string().optional().nullable().optional(),
-    transactionTime: z.string().nullable().optional()
+    accountId: z.uuid(),
+    title: z.string().trim().min(1),
+    amount: z.number().int().positive(),
+    type: z.enum(TransactionType),
+    categoryId: z.uuid(),
+    note: z.string().nullable().optional(),
+    transactionTime: z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
+      message: 'transactionTime must be a valid date',
+    }),
 })
 
 
