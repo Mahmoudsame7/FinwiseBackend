@@ -53,7 +53,7 @@ export class TransactionService {
   }
 
   async createTransactionFromSms(userId:string,smsDto: {message:string}){
-    console.log(smsDto.message)
+    
     try {
       const response = await firstValueFrom(
         this.httpService.post(

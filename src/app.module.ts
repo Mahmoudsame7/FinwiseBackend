@@ -16,6 +16,29 @@ import { JwtModule } from '@nestjs/jwt';
 import { AuthModule } from './auth/auth.module';
 import { TransactionModule } from './transaction/transaction.module';
 import { CategoryModule } from './category/category.module';
+import { TypeOrmModuleOptions } from '@nestjs/typeorm';
+
+function databaseOptions(): TypeOrmModuleOptions {
+  const url = process.env.DATABASE_URL;
+  const synchronize = process.env.DB_SYNCHRONIZE
+    ? process.env.DB_SYNCHRONIZE === 'true'
+    : !url;
+
+  if (url) {
+    return { type: 'postgres', url, autoLoadEntities: true, synchronize };
+  }
+
+  return {
+    type: 'postgres',
+    host: 'localhost',
+    port: 5432,
+    username: 'postgres',
+    password: process.env.DATABASE_PASSWORD,
+    database: 'FinwiseBackend',
+    autoLoadEntities: true,
+    synchronize,
+  };
+}
 
 @Module({
   // imports: [ProductModule,ConfigModule.forRoot({
@@ -31,24 +54,11 @@ import { CategoryModule } from './category/category.module';
   imports: [  
 
   ConfigModule.forRoot(),
-  TypeOrmModule.forRoot({
-      type: 'postgres',
-      host: 'localhost',
-      port: 5432,
-      username: 'postgres',
-      password: process.env.DATABASE_PASSWORD,
-      database: 'FinwiseBackend',
-      autoLoadEntities: true,
-      synchronize: true,
-
-      // url: process.env.DATABASE_URL,
-      // autoLoadEntities: true,
-      // synchronize: false,
-      // ssl: { rejectUnauthorized: false },
-      // retryAttempts:1 
-  
-     
-    }),
+  // DATABASE_URL set (Neon / hosted): connect with it; SSL comes from `sslmode` in the URL.
+  // Otherwise: the local Postgres.
+  // synchronize defaults to on only for the local DB; set DB_SYNCHRONIZE=true/false to override.
+  // (ConfigModule.forRoot() above has already loaded .env when this runs.)
+  TypeOrmModule.forRoot(databaseOptions()),
   
    UsersModule,
    LoginModule,

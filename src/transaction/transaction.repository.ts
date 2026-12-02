@@ -325,199 +325,199 @@ ORDER BY
   }
 
   async findByPeriod(
-  userId: string,
-  dto: GetTransactionDto,
-) {
+    userId: string,
+    dto: GetTransactionDto,
+  ) {
 
- 
-  const page = dto.page ?? 1;
-  const limit = dto.limit ?? 20;
 
-  const skip = (page - 1) * limit;
+    const page = dto.page ?? 1;
+    const limit = dto.limit ?? 20;
 
-  const query = this.repository
-    .createQueryBuilder('transaction')
-    .innerJoinAndSelect('transaction.account', 'account')
-    .leftJoinAndSelect('transaction.category', 'category')
-    .addSelect(
-      `EXTRACT(
+    const skip = (page - 1) * limit;
+
+    const query = this.repository
+      .createQueryBuilder('transaction')
+      .innerJoinAndSelect('transaction.account', 'account')
+      .leftJoinAndSelect('transaction.category', 'category')
+      .addSelect(
+        `EXTRACT(
         YEAR FROM (
           transaction."transactionTime" AT TIME ZONE 'Africa/Cairo'
         )
       )`,
-      'year',
-    )
-    .addSelect(
-      `TRIM(
+        'year',
+      )
+      .addSelect(
+        `TRIM(
     TO_CHAR(
       transaction."transactionTime" AT TIME ZONE 'Africa/Cairo',
       'Month'
     )
   )`,
-      'month',
-    )
-    .where('account.userId = :userId', { userId });
-
-
-   const periodDates = getPeriodDates(dto.period);
-
-  if (periodDates) {
-    query
-      .andWhere(
-        'transaction.transactionTime >= :startDate',
-        {
-          startDate: periodDates.startDate,
-        },
+        'month',
       )
-      .andWhere(
-        'transaction.transactionTime < :endDate',
+      .where('account.userId = :userId', { userId });
+
+
+    const periodDates = getPeriodDates(dto.period);
+
+    if (periodDates) {
+      query
+        .andWhere(
+          'transaction.transactionTime >= :startDate',
+          {
+            startDate: periodDates.startDate,
+          },
+        )
+        .andWhere(
+          'transaction.transactionTime < :endDate',
+          {
+            endDate: periodDates.endDate,
+          },
+        );
+    }
+    if (dto.accountId) {
+      query.andWhere(
+        'transaction.accountId = :accountId',
         {
-          endDate: periodDates.endDate,
+          accountId: dto.accountId,
         },
       );
-  }
-  if (dto.accountId) {
-    query.andWhere(
-      'transaction.accountId = :accountId',
-      {
-        accountId: dto.accountId,
+    }
+
+    if (dto.type) {
+      query.andWhere(
+        'transaction.type = :type',
+        {
+          type: dto.type,
+        },
+      );
+    }
+
+    if (dto.categoryId) {
+      query.andWhere(
+        'category.id = :id',
+        {
+          id: dto.categoryId,
+        },
+      );
+    }
+
+    const total = await query.getCount();
+
+    const { entities, raw } = await query
+      .orderBy('transaction.transactionTime', 'DESC')
+      .addOrderBy('transaction.id', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getRawAndEntities();
+
+    console.log(entities)
+
+    const data = entities.map((transaction, index) => ({
+      ...transaction,
+      year: Number(raw[index].year),
+      month: raw[index].month,
+    }));
+
+    return {
+      data,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasNextPage: page * limit < total,
       },
-    );
+    };
   }
 
-  if (dto.type) {
-    query.andWhere(
-      'transaction.type = :type',
-      {
-        type: dto.type,
+
+  async searchTransactions(
+    userId: string,
+    dto: SearchTransactionsDto,
+  ) {
+    const page = dto.page ?? 1;
+    const limit = dto.limit ?? 20;
+
+    const skip = (page - 1) * limit;
+
+    const query = this.repository
+      .createQueryBuilder('transaction')
+      .innerJoinAndSelect('transaction.account', 'account')
+      .leftJoinAndSelect('transaction.category', 'category')
+      .where('account.userId = :userId', { userId });
+
+    // Account filter
+    if (dto.accountId) {
+      query.andWhere(
+        'transaction.accountId = :accountId',
+        {
+          accountId: dto.accountId,
+        },
+      );
+    }
+
+    // Category filter
+    if (dto.categoryId) {
+      query.andWhere(
+        'transaction.categoryId = :categoryId',
+        {
+          categoryId: dto.categoryId,
+        },
+      );
+    }
+
+    // Transaction type filter
+    if (dto.type) {
+      query.andWhere(
+        'transaction.type = :type',
+        {
+          type: dto.type,
+        },
+      );
+    }
+
+    // Search transaction title
+    if (dto.searchTerm?.trim()) {
+      query.andWhere(
+        'transaction.title ILIKE :search',
+        {
+          search: `%${dto.searchTerm.trim()}%`,
+        },
+      );
+    }
+
+    // Date filter - Cairo calendar date, ignoring time
+    if (dto.date) {
+      query.andWhere(
+        `CAST(transaction."transactionTime" AT TIME ZONE 'Africa/Cairo' AS DATE) = :date`,
+        {
+          date: dto.date,
+        },
+      );
+    }
+
+    const [transactions, total] = await query
+      .orderBy('transaction.transactionTime', 'DESC')
+      .addOrderBy('transaction.id', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+
+
+    return {
+      data: transactions,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasNextPage: page * limit < total,
       },
-    );
+    };
   }
-
-  if (dto.categoryId) {
-    query.andWhere(
-      'category.id = :id',
-      {
-        id: dto.categoryId,
-      },
-    );
-  }
-
-  const total = await query.getCount();
-
-  const { entities, raw } = await query
-    .orderBy('transaction.transactionTime', 'DESC')
-    .addOrderBy('transaction.id', 'DESC')
-    .skip(skip)
-    .take(limit)
-    .getRawAndEntities();
-
-  console.log(entities)
-
-  const data = entities.map((transaction, index) => ({
-    ...transaction,
-    year: Number(raw[index].year),
-    month: raw[index].month,
-  }));
-
-  return {
-    data,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-      hasNextPage: page * limit < total,
-    },
-  };
-}
-
-
-async searchTransactions(
-  userId: string,
-  dto: SearchTransactionsDto,
-) {
-  const page = dto.page ?? 1;
-  const limit = dto.limit ?? 20;
-
-  const skip = (page - 1) * limit;
-
-  const query = this.repository
-    .createQueryBuilder('transaction')
-    .innerJoinAndSelect('transaction.account', 'account')
-    .leftJoinAndSelect('transaction.category', 'category')
-    .where('account.userId = :userId', { userId });
-
-  // Account filter
-  if (dto.accountId) {
-    query.andWhere(
-      'transaction.accountId = :accountId',
-      {
-        accountId: dto.accountId,
-      },
-    );
-  }
-
-  // Category filter
-  if (dto.categoryId) {
-    query.andWhere(
-      'transaction.categoryId = :categoryId',
-      {
-        categoryId: dto.categoryId,
-      },
-    );
-  }
-
-  // Transaction type filter
-  if (dto.type) {
-    query.andWhere(
-      'transaction.type = :type',
-      {
-        type: dto.type,
-      },
-    );
-  }
-
-  // Search transaction title
-  if (dto.searchTerm?.trim()) {
-    query.andWhere(
-      'transaction.title ILIKE :search',
-      {
-        search: `%${dto.searchTerm.trim()}%`,
-      },
-    );
-  }
-
-  // Date filter - Cairo calendar date, ignoring time
-  if (dto.date) {
-  query.andWhere(
-    `CAST(transaction."transactionTime" AT TIME ZONE 'Africa/Cairo' AS DATE) = :date`,
-    {
-      date: dto.date,
-    },
-  );
-}
-
-  const [transactions, total] = await query
-    .orderBy('transaction.transactionTime', 'DESC')
-    .addOrderBy('transaction.id', 'DESC')
-    .skip(skip)
-    .take(limit)
-    .getManyAndCount();
-
-
-
-  return {
-    data: transactions,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-      hasNextPage: page * limit < total,
-    },
-  };
-}
 
   async getTotalExpenses(userId: string): Promise<number> {
     const result = await this.repository
@@ -527,7 +527,7 @@ async searchTransactions(
         'COALESCE(SUM(transaction.amount), 0)',
         'totalExpenses',
       )
-      
+
       .where('account.userId = :userId', { userId })
       .andWhere('transaction.type = :type', {
         type: TransactionType.EXPENSE,
@@ -545,7 +545,7 @@ async searchTransactions(
         'COALESCE(SUM(transaction.amount), 0)',
         'totalExpenses',
       )
-      
+
       .where('account.userId = :userId', { userId })
       .andWhere('transaction.type = :type', {
         type: TransactionType.INCOME,
@@ -567,10 +567,15 @@ async searchTransactions(
       .andWhere('transaction.type = :type', {
         type: TransactionType.INCOME,
       })
-      .andWhere('transaction.transactionTime < NOW()::DATE')
-      .andWhere('transaction.transactionTime > NOW()::DATE - INTERVAL \'1 week\'')
+      .andWhere(
+        `transaction.transactionTime >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Africa/Cairo') - INTERVAL '6 days') AT TIME ZONE 'Africa/Cairo'`,
+      )
+      .andWhere(
+        `transaction.transactionTime < (DATE_TRUNC('day', NOW() AT TIME ZONE 'Africa/Cairo') + INTERVAL '1 day') AT TIME ZONE 'Africa/Cairo'`,
+      )
       .getRawOne();
 
+    
     return Number(result.totalExpenses);
   }
 

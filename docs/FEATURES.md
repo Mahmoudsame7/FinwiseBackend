@@ -30,7 +30,7 @@ Each feature is a Nest module under `src/` with the same layers:
 | `dto/*.dto.ts` | Zod schemas and inferred TypeScript types for request bodies |
 | `entities/*.entity.ts` | TypeORM table definitions |
 
-Modules registered in [app.module.ts](../src/app.module.ts): `UsersModule`, `LoginModule`, `AccountModule`, `RefreshTokenModule`, `TransactionModule`, `CategoryModule`. The database connection uses `autoLoadEntities` and `synchronize: true`, so tables are created/altered from the entities on startup.
+Modules registered in [app.module.ts](../src/app.module.ts): `UsersModule`, `LoginModule`, `AccountModule`, `RefreshTokenModule`, `TransactionModule`, `CategoryModule`. The database connection uses `autoLoadEntities`. It connects with `DATABASE_URL` when that is set (Neon), otherwise to the local Postgres. `synchronize` (create/alter tables from the entities on startup) is on by default only for the local DB; `DB_SYNCHRONIZE=true|false` overrides it.
 
 Request validation uses a custom Zod-based [ValidationPipe](../src/Utilities/validation.pipe.ts) (not Nest's class-validator pipe). Invalid input returns `400 Validation failed`.
 
@@ -261,11 +261,12 @@ The `product` module is a Nest learning scaffold (returns placeholder strings) a
 
 ## 10. Deployment
 
-- **Local:** `npm run start:dev`, listens on `PORT` or `3000`. Connects to Postgres at `localhost:5432`, database `FinwiseBackend`.
+- **Local:** `npm run start:dev`, listens on `PORT` or `3000` on all interfaces. Uses `DATABASE_URL` if it is set in `.env`; remove it to use the local Postgres at `localhost:5432`, database `FinwiseBackend`.
+- **Database:** hosted on Neon (pooled connection string in `DATABASE_URL`, SSL from `sslmode=require` in the URL). `synchronize` is off there unless `DB_SYNCHRONIZE=true`.
 - **Vercel:** [vercel.json](../vercel.json) routes every request to [api/index.ts](../api/index.ts), which boots the Nest app once per cold start on an Express adapter with CORS enabled.
 - `src/app.datasource.ts` is a TypeORM CLI data source for migrations (`src/migrations/`); no migrations exist yet.
 
-Environment variables are loaded from `.env` (git-ignored) by `ConfigModule.forRoot()`: `PORT`, `DATABASE_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DATABASE_URL` (Vercel log only; the commented-out production DB config uses it).
+Environment variables are loaded from `.env` (git-ignored) by `ConfigModule.forRoot()`: `PORT`, `DATABASE_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DATABASE_URL` (hosted DB; when set it replaces the local one), `DB_SYNCHRONIZE` (optional, `true`/`false`). On Vercel, set them in the project settings.
 
 ---
 
@@ -288,4 +289,4 @@ Fixed since: `GET /transaction/month-summary` now only counts the caller's trans
 - `transactions.amount` and `accounts.balance` are `integer` columns (`@Column()` on a `number`), so amounts with decimals like `12.50` can't be stored. Changing them to `decimal` is a schema change under `synchronize: true`.
 - `RefreshToken.userId` is declared with `@PrimaryGeneratedColumn`, making it part of a composite primary key.
 - `POST /transaction/sms` never returns a response body.
-- `synchronize: true` can drop or alter columns in production; migrations are safer.
+- There are no migrations, so the hosted DB's schema only changes when the app runs once with `DB_SYNCHRONIZE=true`, which can drop or alter columns. Migrations would be safer once it holds real data.

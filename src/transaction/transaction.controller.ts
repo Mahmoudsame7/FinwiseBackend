@@ -20,7 +20,7 @@ export class TransactionController {
 
   @HttpCode(200)
   @Post('sms')
-  @UseGuards(Authorize)
+  // @UseGuards(Authorize)
   createTransactionFromSms(@User("userId") userId: string, @Body() smsDto: {message:string}) {
     return this.transactionService.createTransactionFromSms(userId, smsDto);
   }
