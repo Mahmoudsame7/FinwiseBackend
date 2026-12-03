@@ -47,7 +47,7 @@ export class Account {
 
 
   @Column({ nullable: false })
-  initial_Balance: number;
+  initialBalance: number;
 
   @Column({ nullable: false })
   balance: number;
