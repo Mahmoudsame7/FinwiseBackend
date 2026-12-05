@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { AccountService } from './account.service';
 import { AccountController } from './account.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -13,7 +13,7 @@ import { TransactionModule } from '../transaction/transaction.module';
       TypeOrmModule.forFeature([Account]),
       AuthModule,
       UsersModule,
-      TransactionModule
+      forwardRef(() => TransactionModule),
     ],
   controllers: [AccountController],
   providers: [AccountService,AccountRepository],

@@ -12,12 +12,12 @@ export enum TransactionPeriod {
 
 
 // Required fields match the NOT NULL columns on `transactions`.
-// accountId/categoryId are uuid columns and amount is an integer column,
+// accountId/categoryId are uuid columns and amount is numeric(14,2),
 // so bad values are rejected here with a 400 instead of failing in Postgres with a 500.
 export const CreateTransactionSchema = z.object({
     accountId: z.uuid(),
     title: z.string().trim().min(1),
-    amount: z.number().int().positive(),
+    amount: z.number().positive(),
     type: z.enum(TransactionType),
     categoryId: z.uuid(),
     note: z.string().nullable().optional(),
@@ -27,6 +27,16 @@ export const CreateTransactionSchema = z.object({
 })
 
 
+
+// POST /transaction/sms and /transaction/sms/parse
+export const SmsMessageSchema = z.object({
+  message: z.string().trim().min(1),
+  // When the phone received the SMS (ISO 8601). Used when the text has no date or no year.
+  // Defaults to the time of the request.
+  receivedAt: z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
+    message: 'receivedAt must be a valid date',
+  }).optional(),
+})
 
 export const SearchTransactionsSchema = z.object({
   categoryId: z.string().nullable().optional(),
@@ -54,6 +64,7 @@ export const GetTransactionsSummarySchema = z.object({
 export const  UpdateTransactionSchema = CreateTransactionSchema.partial()
 
 
+export type SmsMessageDto = z.infer<typeof SmsMessageSchema>
 export type SearchTransactionsDto = z.infer<typeof SearchTransactionsSchema>
 export type GetTransactionSummaryDto = z.infer<typeof GetTransactionsSummarySchema>
 export type GetTransactionDto = z.infer<typeof GetTransactionsSchema>

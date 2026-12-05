@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { RefreshToken } from "./entities/refresh-token.entity";
-import { Repository } from "typeorm";
+import { LessThan, MoreThan, Repository } from "typeorm";
 import { InjectRepository } from "@nestjs/typeorm";
 import { RefreshRefreshTokenDto } from "./dto/refresh-refresh-token.dto";
 
@@ -21,6 +21,19 @@ export class RefreshTokenRepository {
 
   async findByToken(refreshToken: string): Promise<RefreshToken | null> {
     return this.repository.findOne({ where: { refreshToken } });
+  }
+
+  async deleteValid(userId: string, refreshToken: string): Promise<boolean> {
+    const result = await this.repository.delete({
+      userId,
+      refreshToken,
+      expiresAt: MoreThan(new Date()),
+    });
+    return (result.affected ?? 0) > 0;
+  }
+
+  async deleteExpiredForUser(userId: string): Promise<void> {
+    await this.repository.delete({ userId, expiresAt: LessThan(new Date()) });
   }
 
   async remove(refreshToken: RefreshToken): Promise<void> {

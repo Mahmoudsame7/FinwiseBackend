@@ -10,8 +10,15 @@ export class RefreshTokenService {
 
   constructor(private readonly refreshTokenRepository: RefreshTokenRepository) {}
 
-  create(createRefreshTokenDto: CreateRefreshTokenDto) {
-    this.refreshTokenRepository.create(createRefreshTokenDto);
+  async create(createRefreshTokenDto: CreateRefreshTokenDto) {
+    // Clear the user's expired tokens so the table doesn't keep every rotated-out row.
+    await this.refreshTokenRepository.deleteExpiredForUser(createRefreshTokenDto.userId);
+    return this.refreshTokenRepository.create(createRefreshTokenDto);
+  }
+
+  // Deletes the token if it belongs to the user and hasn't expired. True when it did.
+  async consume(userId: string, refreshToken: string): Promise<boolean> {
+    return this.refreshTokenRepository.deleteValid(userId, refreshToken);
   }
 
 

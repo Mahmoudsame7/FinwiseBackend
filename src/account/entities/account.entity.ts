@@ -46,10 +46,24 @@ export class Account {
   transactions: Transaction[];
 
 
-  @Column({ nullable: false })
+  @Column({
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: false,
+    // Postgres returns numeric as a string ("12.50"); expose it as a number.
+    transformer: { to: (value: number) => value, from: (value: string | null) => (value === null ? null : Number(value)) },
+  })
   initialBalance: number;
 
-  @Column({ nullable: false })
+  @Column({
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: false,
+    // Postgres returns numeric as a string ("12.50"); expose it as a number.
+    transformer: { to: (value: number) => value, from: (value: string | null) => (value === null ? null : Number(value)) },
+  })
   balance: number;
 
   @CreateDateColumn()

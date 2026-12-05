@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Category } from "./entities/category.entity";
-import { Repository } from "typeorm";
+import { ILike, Repository } from "typeorm";
 
 @Injectable()
 export class CategoryRepository {
@@ -17,6 +17,10 @@ export class CategoryRepository {
 
     async findAll(): Promise<Category[]>{
         return this.repository.find()
+    }
+
+    async findByTitle(title: string): Promise<Category | null> {
+        return this.repository.findOne({ where: { title: ILike(title) } })
     }
 
     async findOne(id:string): Promise<Category|null>{

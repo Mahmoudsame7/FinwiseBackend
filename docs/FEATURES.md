@@ -11,7 +11,7 @@ A NestJS + TypeORM (PostgreSQL) backend for a personal finance app ("FinwiseBack
 - [5. Transactions](#5-transactions)
 - [6. Reports and summaries](#6-reports-and-summaries)
 - [7. Search and filtered listing](#7-search-and-filtered-listing)
-- [8. SMS transaction parsing (in progress)](#8-sms-transaction-parsing-in-progress)
+- [8. SMS transaction parsing](#8-sms-transaction-parsing)
 - [9. Shared utilities](#9-shared-utilities)
 - [10. Deployment](#10-deployment)
 - [Known issues](#known-issues)
@@ -45,8 +45,8 @@ User 1 ──── * Account 1 ──── * Transaction * ──── 1 Cate
 | Table | Key columns |
 |---|---|
 | `users` | `id` (uuid), `email` (unique), `password` (bcrypt hash), `firstName`, `lastName`, `mobileNumber`, `dateOfBirth` |
-| `accounts` | `id`, `userId` → users (cascade delete), `name`, `type` (`cash` \| `bank_account`), `initial_Balance`, `balance` |
-| `transactions` | `id`, `accountId` → accounts (cascade delete), `type` (`income` \| `expense`), `title`, `amount`, `note`, `categoryId` → categories (restrict delete), `transactionTime` (timestamptz) |
+| `accounts` | `id`, `userId` → users (cascade delete), `name`, `type` (`cash` \| `bank_account`), `initialBalance`, `balance` (both `numeric(14,2)`) |
+| `transactions` | `id`, `accountId` → accounts (cascade delete), `type` (`income` \| `expense`), `title`, `amount` (`numeric(14,2)`), `note`, `categoryId` → categories (restrict delete), `transactionTime` (timestamptz) |
 | `catgories` | `id`, `title` (categories are global, not per user) |
 | `refresh_tokens` | `id`, `userId`, `refreshToken`, `expiresAt` |
 
@@ -183,7 +183,7 @@ Files: [src/transaction/](../src/transaction/) — all routes require a bearer t
 }
 ```
 
-All fields except `note` are required. `accountId` and `categoryId` must be valid UUIDs, `title` must be non-empty, `amount` must be a positive **integer** (the `amount` and `balance` columns are `integer`), and `transactionTime` must be a parseable date. Anything else returns `400 Validation failed`. **Update** (`UpdateTransactionSchema`) accepts any subset of these fields with the same rules; only `note` can be set to `null`.
+All fields except `note` are required. `accountId` and `categoryId` must be valid UUIDs, `title` must be non-empty, `amount` must be a positive number (stored as `numeric(14,2)`, so more than 2 decimals are rounded by Postgres), and `transactionTime` must be a parseable date. Anything else returns `400 Validation failed`. **Update** (`UpdateTransactionSchema`) accepts any subset of these fields with the same rules; only `note` can be set to `null`.
 
 **Balance bookkeeping** — create, update and delete each run inside one database transaction, so the balance and the transaction row change together or not at all:
 
@@ -232,13 +232,41 @@ Both return results newest first with this envelope:
 }
 ```
 
-## 8. SMS transaction parsing (in progress)
+## 8. SMS transaction parsing
 
-`POST /transaction/sms` with body `{ "message": "<bank SMS text>" }` (bearer token required).
+Bank SMS (Arabic, English or mixed) are parsed inside the app by [src/sms-parser/](../src/sms-parser/): regex extraction ported from the earlier Python parser, plus keyword rules in place of its two ML models. No external service or API key is used. The iOS app's "Log SMS Expense" Shortcut action calls `POST /transaction/sms`.
 
-The service forwards the text to a local parsing service at `http://127.0.0.1:8000/parse` (body `{ "text": ... }`) and logs the prediction. It does **not** yet create a transaction or return the prediction — the endpoint currently responds with an empty body. If the parser is unreachable it returns `500 Failed to process SMS message`.
+Both routes need the access token and take:
 
-An earlier version that called Google Gemini directly (Arabic/English bank SMS → `amount`, `transactionTime`, `type`) is left commented out in [transaction.service.ts](../src/transaction/transaction.service.ts).
+```json
+{ "message": "<bank SMS text>", "receivedAt": "2026-12-05T18:30:00+02:00" }
+```
+
+`receivedAt` (optional, ISO 8601, defaults to the request time) is when the phone got the SMS. It fills in a missing year (`07/09`) and is the date when the text has none (`تم الآن خصم ...`).
+
+| Route | Purpose |
+|---|---|
+| `POST /transaction/sms` | Parses and, for a completed transaction, records it |
+| `POST /transaction/sms/parse` | Returns only what the parser read; saves nothing (for testing) |
+
+**What the parser returns** (`parsed`): `isTransaction`, `reason` (why it was rejected, or which rule set the type), `amount`, `smsType` (`expense` / `income` / `transfer` / `withdrawal`), `type` (`income` / `expense`, what is stored), `date` (Cairo calendar day), `dateSource` (`text` / `received_at`), `transactionTime`, `title`, `merchant`, `counterparty` (`{ name, kind: person|ipa|phone|account, direction: in|out }`), `isSalary`.
+
+**Rules** ([classify.ts](../src/sms-parser/classify.ts)):
+- Rejected first, whatever else they say: declined/failed (`رفض`, `لم تتم`, `not approved`, `attempted`…), verification codes (`OTP`, `رمز التحقق`…), offers (`عرض`, `offer`, `discount`…), future or informational notices (`سيتم`, `يستحق`, `will be`, `limit`…), balance notices.
+- Otherwise the first group that matches sets the type: withdrawal (`سحب`, `withdrawal`), incoming (`استلام`, `إيداع`, `إلى حسابك`, `credited`, `received`, `refund`…), outgoing transfer (`تحويل`, `إرسال`, `transfer`, `InstaPay`…), expense (`خصم`, `شراء`, `سداد`, `charged`, `purchase`, `POS`…). No match, or no amount, is not a transaction.
+- Stored type: incoming and incoming transfers are `income`; purchases, withdrawals and outgoing transfers are `expense`.
+- Amount: the currency amount with the best context (words like `خصم` / `purchase` before it; `رصيد` / `balance` count against). Without a currency, a number after `مبلغ` / `بقيمة` / `amount`.
+- Time: the time written in the SMS; else `receivedAt` when the date is the arrival day; else noon Cairo time.
+
+**Recording** (`POST /transaction/sms`):
+- Not a transaction → `200 { "created": false, "reason": "...", "parsed": {...} }`.
+- Otherwise it creates the transaction through the same `create` as `POST /transaction` (balance updated in the same DB transaction) and returns `200 { "created": true, "transaction": {...}, "parsed": {...} }`.
+- Account: the user's oldest account. Category: `Salary` for salary income, otherwise `Uncategorized` (looked up by title). The amount is kept with its piastres (`654.50`). The SMS text is saved as the transaction's `note`.
+- `422` when the user has no account or the category doesn't exist; `400` for an empty `message` or a bad `receivedAt`.
+
+Checked against the labelled files in the Python project's `bank_sms_dataset/` (validation, test, train2): transaction/non-transaction, type and amount matched every message. Those messages are generated from templates, so real SMS from other banks may need new keywords.
+
+`TransactionModule` and `AccountModule` import each other (the service needs `AccountService.findAll`), so both module imports and the `AccountService` / `TransactionRepository` injections use `forwardRef`. `TransactionModule` imports `CategoryModule`, which exports `CategoryService`.
 
 ## 9. Shared utilities
 
@@ -284,9 +312,9 @@ Found while documenting. Fixed since: secrets moved to `.env` (no JWT secret fal
 
 **Correctness**
 
-Fixed since: `GET /transaction/month-summary` now only counts the caller's transactions, `AccountService.update` / `remove` throw `NotFoundException`, `LoginService.refreshToken` checks for a missing token before using it, and `CreateTransactionSchema` now requires the NOT NULL fields and checks UUIDs, integer amounts and dates, so bad input returns `400` instead of `500`.
+Fixed since: `GET /transaction/month-summary` now only counts the caller's transactions, `AccountService.update` / `remove` throw `NotFoundException`, `LoginService.refreshToken` checks for a missing token before using it, and `CreateTransactionSchema` now requires the NOT NULL fields and checks UUIDs, amounts and dates, so bad input returns `400` instead of `500`.
 
-- `transactions.amount` and `accounts.balance` are `integer` columns (`@Column()` on a `number`), so amounts with decimals like `12.50` can't be stored. Changing them to `decimal` is a schema change under `synchronize: true`.
 - `RefreshToken.userId` is declared with `@PrimaryGeneratedColumn`, making it part of a composite primary key.
-- `POST /transaction/sms` never returns a response body.
+- `POST /transaction/sms` always uses the user's oldest account.
+- Summary endpoints (raw SQL) return sums as strings (`"659.70"`), as Postgres returns `numeric`; entity fields (`amount`, `balance`) are numbers.
 - There are no migrations, so the hosted DB's schema only changes when the app runs once with `DB_SYNCHRONIZE=true`, which can drop or alter columns. Migrations would be safer once it holds real data.

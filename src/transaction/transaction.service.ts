@@ -1,19 +1,20 @@
-import { forwardRef, Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
-import { CreateTransactionDto, CreateTransactionSchema, GetTransactionDto, GetTransactionSummaryDto, SearchTransactionsDto, TransactionPeriod, UpdateTransactionDto } from './dto/create-transaction.dto';
+import { forwardRef, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { CreateTransactionDto, CreateTransactionSchema, GetTransactionDto, GetTransactionSummaryDto, SearchTransactionsDto, SmsMessageDto, TransactionPeriod, UpdateTransactionDto } from './dto/create-transaction.dto';
 import { Transaction, TransactionType } from './entities/transaction.entity';
 import { DataSource } from 'typeorm';
 import { Account } from '../account/entities/account.entity';
 import { TransactionRepository } from './transaction.repository';
 import { GoogleGenAI, Type } from '@google/genai';
-import { HttpService } from '@nestjs/axios';
-import { firstValueFrom } from 'rxjs';
+import { AccountService } from '../account/account.service';
+import { CategoryService } from '../category/category.service';
+import { parseSms } from '../sms-parser/parse-sms';
 
 
 @Injectable()
 export class TransactionService {
 
   constructor(
-    private readonly transactionRepository:TransactionRepository, private readonly dataSource: DataSource, private readonly httpService:HttpService) { }
+    private readonly transactionRepository:TransactionRepository, private readonly dataSource: DataSource, @Inject(forwardRef(() => AccountService)) private readonly accountService: AccountService, private readonly categoryService: CategoryService) { }
 
   async create(userId: string, dto: CreateTransactionDto) {
     return this.dataSource.transaction(async (manager) => {
@@ -52,31 +53,54 @@ export class TransactionService {
 
   }
 
-  async createTransactionFromSms(userId:string,smsDto: {message:string}){
-    
-    try {
-      const response = await firstValueFrom(
-        this.httpService.post(
-          'http://127.0.0.1:8000/parse',
-          {
-            text: smsDto.message,
-          },
-        ),
-      );
+  /** What the parser reads from the SMS; saves nothing. */
+  parseSms(smsDto: SmsMessageDto) {
+    return parseSms(smsDto.message, smsDto.receivedAt ? new Date(smsDto.receivedAt) : new Date());
+  }
 
-      const prediction = response.data;
+  /**
+   * Parses a bank SMS and, when it is a completed transaction, records it on the user's
+   * oldest account. Non-transactions (OTP, declined, offers…) return created: false, not an error.
+   */
+  async createTransactionFromSms(userId: string, smsDto: SmsMessageDto) {
+    const parsed = this.parseSms(smsDto);
 
-      console.log(prediction);
-
-      
-
-    } catch (error) {
-      console.error('FastAPI request failed:', error);
-
-      throw new InternalServerErrorException(
-        'Failed to process SMS message',
-      );
+    if (!parsed.isTransaction) {
+      return { created: false, reason: parsed.reason, parsed };
     }
+
+    const amount = parsed.amount!;
+    if (amount <= 0) {
+      return { created: false, reason: 'amount is zero', parsed };
+    }
+
+    const accounts = await this.accountService.findAll(userId);
+    if (!accounts.length) {
+      throw new UnprocessableEntityException('Create an account before logging SMS transactions');
+    }
+    const account = [...accounts].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+
+    const categoryTitle = parsed.type === 'income' && parsed.isSalary ? 'Salary' : 'Uncategorized';
+    const category = await this.categoryService.findByTitle(categoryTitle);
+    if (!category) {
+      throw new UnprocessableEntityException(`Category "${categoryTitle}" does not exist`);
+    }
+
+    const dto = CreateTransactionSchema.safeParse({
+      accountId: account.id,
+      title: parsed.title,
+      amount,
+      type: parsed.type,
+      categoryId: category.id,
+      note: smsDto.message,
+      transactionTime: parsed.transactionTime,
+    });
+    if (!dto.success) {
+      throw new UnprocessableEntityException({ message: 'Could not build a transaction from this SMS', parsed });
+    }
+
+    const transaction = await this.create(userId, dto.data);
+    return { created: true, transaction, parsed };
   }
 
 

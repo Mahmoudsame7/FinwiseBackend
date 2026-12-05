@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, HttpStatus, HttpCode, UseGuards, Query, ParseUUIDPipe } from '@nestjs/common';
 import { TransactionService } from './transaction.service';
-import { CreateTransactionDto, CreateTransactionSchema, GetTransactionDto, GetTransactionsSchema, GetTransactionsSummarySchema, GetTransactionSummaryDto, SearchTransactionsDto, SearchTransactionsSchema, UpdateTransactionDto, UpdateTransactionSchema } from './dto/create-transaction.dto';
+import { CreateTransactionDto, CreateTransactionSchema, GetTransactionDto, GetTransactionsSchema, GetTransactionsSummarySchema, GetTransactionSummaryDto, SearchTransactionsDto, SearchTransactionsSchema, SmsMessageDto, SmsMessageSchema, UpdateTransactionDto, UpdateTransactionSchema } from './dto/create-transaction.dto';
 import { Authorize } from '../Utilities/Guards/authorize.guard';
 import { User } from '../Utilities/user.decorator';
 import { ValidationPipe } from '../Utilities/validation.pipe';
@@ -20,9 +20,17 @@ export class TransactionController {
 
   @HttpCode(200)
   @Post('sms')
-  // @UseGuards(Authorize)
-  createTransactionFromSms(@User("userId") userId: string, @Body() smsDto: {message:string}) {
+  @UseGuards(Authorize)
+  createTransactionFromSms(@User("userId") userId: string, @Body(new ValidationPipe(SmsMessageSchema)) smsDto: SmsMessageDto) {
     return this.transactionService.createTransactionFromSms(userId, smsDto);
+  }
+
+  // Shows what the parser reads from an SMS without saving anything.
+  @HttpCode(200)
+  @Post('sms/parse')
+  @UseGuards(Authorize)
+  parseSms(@Body(new ValidationPipe(SmsMessageSchema)) smsDto: SmsMessageDto) {
+    return this.transactionService.parseSms(smsDto);
   }
 
   @HttpCode(200)

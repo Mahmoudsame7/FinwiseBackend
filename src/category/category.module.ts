@@ -12,5 +12,6 @@ import { Category } from './entities/category.entity';
    ],
   controllers: [CategoryController],
   providers: [CategoryService,CategoryRepository],
+  exports: [CategoryService],
 })
 export class CategoryModule {}

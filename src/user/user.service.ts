@@ -8,6 +8,8 @@ import { UsersRepository } from './user.repository';
 import { UpdateUserDto,CreateUserDto } from './dto/create-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { RefreshTokenService } from '../refresh-token/refresh-token.service';
+import { REFRESH_TOKEN_EXPIRES_IN, REFRESH_TOKEN_TTL_MS } from '../refresh-token/refresh-token.constants';
+import { randomUUID } from 'crypto';
 
 
 
@@ -62,9 +64,9 @@ export class UsersService {
     });
 
      const accessToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email },{secret: process.env.JWT_SECRET});
-     const refreshToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET });
+     const refreshToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email }, { expiresIn: REFRESH_TOKEN_EXPIRES_IN, jwtid: randomUUID(), secret: process.env.JWT_REFRESH_SECRET });
 
-    this.refreshTokenService.create({ userId: createdUser.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
+    await this.refreshTokenService.create({ userId: createdUser.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS) });
     let {password , ...safe} = createdUser
     return  { user: safe, accessToken: accessToken, refreshToken: refreshToken };
   }

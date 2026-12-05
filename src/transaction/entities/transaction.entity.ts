@@ -41,7 +41,14 @@ export class Transaction {
   @Column({ nullable: false })
   title: string;
 
-  @Column({ nullable: false })
+  @Column({
+    type: 'numeric',
+    precision: 14,
+    scale: 2,
+    nullable: false,
+    // Postgres returns numeric as a string ("12.50"); expose it as a number.
+    transformer: { to: (value: number) => value, from: (value: string | null) => (value === null ? null : Number(value)) },
+  })
   amount: number;
 
   @Column({ nullable: true })

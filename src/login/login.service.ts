@@ -5,6 +5,8 @@ import { UsersService } from '../user/user.service';
 import { RefreshTokenService } from '../refresh-token/refresh-token.service';
 import { JwtService } from '@nestjs/jwt';
 import { RefreshRefreshTokenDto } from '../refresh-token/dto/refresh-refresh-token.dto';
+import { REFRESH_TOKEN_EXPIRES_IN, REFRESH_TOKEN_TTL_MS } from '../refresh-token/refresh-token.constants';
+import { randomUUID } from 'crypto';
 
 
 const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', 12);
@@ -25,9 +27,9 @@ export class LoginService {
         
 
     const accessToken = this.jwtService.sign({ userId: user.id,email: user.email},{secret: process.env.JWT_SECRET  });
-    const refreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET });
+    const refreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: REFRESH_TOKEN_EXPIRES_IN, jwtid: randomUUID(), secret: process.env.JWT_REFRESH_SECRET });
 
-    this.refreshTokenService.create({ userId: user.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
+    await this.refreshTokenService.create({ userId: user.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS) });
     let {password , ...safe} = user
     return  { user: safe, accessToken: accessToken, refreshToken: refreshToken };
   }
@@ -43,22 +45,19 @@ export class LoginService {
       throw new UnauthorizedException('User no longer exists');
     }
 
-    const storedRefreshToken = await this.refreshTokenService.findOne(refreshToken);
+    // Each refresh token works once: deleting its row is the check. If two requests send the
+    // same token, only one delete succeeds; the other (or a replayed token) gets 401.
+    const consumed = await this.refreshTokenService.consume(userId, refreshToken);
 
- 
-    
-    if (!storedRefreshToken || storedRefreshToken?.expiresAt < new Date()) {
+    if (!consumed) {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    // console.log('Stored Refresh Token:', storedRefreshToken);
-    // this.refreshTokenService.remove(storedRefreshToken);
-
     const accessToken = this.jwtService.sign({ userId: user.id,email: user.email },{secret: process.env.JWT_SECRET});
-    const newRefreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: '5m',secret: process.env.JWT_REFRESH_SECRET });
+    const newRefreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: REFRESH_TOKEN_EXPIRES_IN, jwtid: randomUUID(), secret: process.env.JWT_REFRESH_SECRET });
 
     console.log('New Refresh Token:', newRefreshToken);
-    this.refreshTokenService.create({ userId: user.id, refreshToken: newRefreshToken, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
+    await this.refreshTokenService.create({ userId: user.id, refreshToken: newRefreshToken, expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS) });
 
 
     return  {  accessToken: accessToken, refreshToken: newRefreshToken };

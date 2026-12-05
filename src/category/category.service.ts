@@ -18,6 +18,11 @@ export class CategoryService {
     return categories
   }
 
+  /** Case-insensitive; null when there is none. */
+  async findByTitle(title: string) {
+    return this.categoryRepository.findByTitle(title)
+  }
+
   async findOne(id: string) {
     const category = await  this.categoryRepository.findOne(id)
 
