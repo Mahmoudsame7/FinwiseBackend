@@ -26,7 +26,7 @@ export class LoginService {
     }
         
 
-    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email},{secret: process.env.JWT_SECRET  });
+    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email},{secret: process.env.JWT_SECRET,expiresIn: '30m' });
     const refreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: REFRESH_TOKEN_EXPIRES_IN, jwtid: randomUUID(), secret: process.env.JWT_REFRESH_SECRET });
 
     await this.refreshTokenService.create({ userId: user.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS) });
@@ -53,7 +53,7 @@ export class LoginService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email },{secret: process.env.JWT_SECRET});
+    const accessToken = this.jwtService.sign({ userId: user.id,email: user.email },{secret: process.env.JWT_SECRET,expiresIn: '30m' });
     const newRefreshToken = this.jwtService.sign({ userId: user.id,email: user.email }, { expiresIn: REFRESH_TOKEN_EXPIRES_IN, jwtid: randomUUID(), secret: process.env.JWT_REFRESH_SECRET });
 
     console.log('New Refresh Token:', newRefreshToken);
