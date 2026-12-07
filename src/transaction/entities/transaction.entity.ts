@@ -4,6 +4,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToOne,
@@ -17,6 +18,9 @@ export enum TransactionType {
 }
 
 @Entity('transactions')
+// Reports filter by account (through accounts.userId) and a time range.
+// Hosted DB: create it first with scripts/sql/2026-12-07-report-indexes.sql (CONCURRENTLY, no write lock).
+@Index('IDX_transactions_account_time', ['accountId', 'transactionTime'])
 export class Transaction {
   @PrimaryGeneratedColumn("uuid")
   id: string;

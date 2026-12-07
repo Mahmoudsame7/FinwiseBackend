@@ -2,8 +2,31 @@ import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Transaction, TransactionType } from "./entities/transaction.entity";
 import { Repository } from "typeorm";
-import { GetTransactionDto, SearchTransactionsDto } from "./dto/create-transaction.dto";
-import { getPeriodDates } from "../Utilities/Helpers/HelperFunctions";
+import { CategorySummaryPeriod, GetTransactionDto, SearchTransactionsDto } from "./dto/create-transaction.dto";
+import { CAIRO_RANGES, CAIRO_TODAY, CairoDateRange, cairoDayStart, getPeriodDates } from "../Utilities/Helpers/HelperFunctions";
+
+// Summaries use CAIRO_TODAY instead of CURRENT_DATE (which follows the DB server's time zone).
+// Bucket joins compare the raw transactionTime with Cairo midnights (not a per-row ::date cast)
+// so they can use IDX_transactions_account_time.
+
+// Same ranges as week-summary / month-summary / year-summary. `all` has no bounds.
+const CATEGORY_SUMMARY_RANGES: Record<CategorySummaryPeriod, CairoDateRange | null> = {
+  [CategorySummaryPeriod.WEEK]: CAIRO_RANGES.last7Days,
+  [CategorySummaryPeriod.MONTH]: CAIRO_RANGES.thisMonth,
+  [CategorySummaryPeriod.YEAR]: CAIRO_RANGES.thisYear,
+  [CategorySummaryPeriod.ALL]: null,
+};
+
+export interface CategorySummaryRow {
+  // NULL on the single row returned for an empty period.
+  categoryId: string | null;
+  title: string | null;
+  total: string | null;
+  count: string | null;
+  percentage: string | null;
+  start_date: string | null;
+  end_date: string | null;
+}
 
 @Injectable()
 export class TransactionRepository {
@@ -95,8 +118,8 @@ export class TransactionRepository {
         )::date AS month_end
 
       FROM generate_series(
-        DATE_TRUNC('year', CURRENT_DATE),
-        DATE_TRUNC('year', CURRENT_DATE)
+        DATE_TRUNC('year', ${CAIRO_TODAY}),
+        DATE_TRUNC('year', ${CAIRO_TODAY})
           + INTERVAL '11 months',
         INTERVAL '1 month'
       ) AS month_start
@@ -149,9 +172,8 @@ export class TransactionRepository {
 
     LEFT JOIN transactions t
       ON t."accountId" = a.id
-      AND (
-        t."transactionTime" AT TIME ZONE 'Africa/Cairo'
-      )::date BETWEEN m.month_start AND m.month_end
+      AND t."transactionTime" >= (m.month_start::timestamp AT TIME ZONE 'Africa/Cairo')
+      AND t."transactionTime" <  ((m.month_end + 1)::timestamp AT TIME ZONE 'Africa/Cairo')
 
     GROUP BY
       m.month_start,
@@ -173,15 +195,15 @@ export class TransactionRepository {
     LEAST(
       (week_start + INTERVAL '6 days')::date,
       (
-        DATE_TRUNC('month', CURRENT_DATE)
+        DATE_TRUNC('month', ${CAIRO_TODAY})
         + INTERVAL '1 month'
         - INTERVAL '1 day'
       )::date
     ) AS week_end
 
   FROM generate_series(
-    DATE_TRUNC('month', CURRENT_DATE),
-    DATE_TRUNC('month', CURRENT_DATE)
+    DATE_TRUNC('month', ${CAIRO_TODAY}),
+    DATE_TRUNC('month', ${CAIRO_TODAY})
       + INTERVAL '1 month'
       - INTERVAL '1 day',
     INTERVAL '7 days'
@@ -227,9 +249,8 @@ LEFT JOIN accounts a
 
 LEFT JOIN transactions t
   ON t."accountId" = a.id
-  AND (
-    t."transactionTime" AT TIME ZONE 'Africa/Cairo'
-  )::date BETWEEN w.week_start AND w.week_end
+  AND t."transactionTime" >= (w.week_start::timestamp AT TIME ZONE 'Africa/Cairo')
+  AND t."transactionTime" <  ((w.week_end + 1)::timestamp AT TIME ZONE 'Africa/Cairo')
 
 GROUP BY
   w.week_start,
@@ -249,8 +270,8 @@ ORDER BY
       SELECT
         day::date AS date
       FROM generate_series(
-        CURRENT_DATE - INTERVAL '6 days',
-        CURRENT_DATE,
+        ${CAIRO_TODAY} - INTERVAL '6 days',
+        ${CAIRO_TODAY},
         INTERVAL '1 day'
       ) AS day
     )
@@ -310,9 +331,8 @@ ORDER BY
 
     LEFT JOIN transactions t
       ON t."accountId" = a.id
-      AND (
-        t."transactionTime" AT TIME ZONE 'Africa/Cairo'
-      )::date = d.date
+      AND t."transactionTime" >= (d.date::timestamp AT TIME ZONE 'Africa/Cairo')
+      AND t."transactionTime" <  ((d.date + 1)::timestamp AT TIME ZONE 'Africa/Cairo')
 
     GROUP BY
       d.date
@@ -322,6 +342,69 @@ ORDER BY
   `;
 
     return this.repository.query(query, [userId]);
+  }
+
+  /**
+   * Total, count and share of each category for one transaction type over a period.
+   * Only categories with transactions are returned, largest first.
+   *
+   * Built for a screen that reloads often: one round trip, and the time filter compares
+   * the raw transactionTime column with constant bounds (Cairo midnights), so Postgres can
+   * use IDX_transactions_account_time instead of converting every row's timestamp.
+   */
+  async findCategorySummary(
+    userId: string,
+    period: CategorySummaryPeriod,
+    type: TransactionType,
+  ): Promise<CategorySummaryRow[]> {
+    const range = CATEGORY_SUMMARY_RANGES[period];
+
+    const bounds = range
+      ? `SELECT (${range.start}) AS start_day, (${range.end}) AS end_day`
+      : `SELECT NULL::date AS start_day, NULL::date AS end_day`;
+
+    // Bounds are written inline (not read from the CTE) so Postgres treats them as constants
+    // and can seek IDX_transactions_account_time by (accountId, time range) per account.
+    const timeFilter = range
+      ? `AND t."transactionTime" >= ${cairoDayStart(range.start)}
+         AND t."transactionTime" <  ${cairoDayStart(range.end)}`
+      : '';
+
+    const query = `
+      WITH bounds AS (${bounds}),
+
+      per_category AS (
+        SELECT
+          t."categoryId",
+          SUM(t.amount) AS total,
+          COUNT(*) AS count
+        FROM transactions t
+        JOIN accounts a ON a.id = t."accountId"
+        WHERE a."userId" = $1
+          AND t.type = $2
+          ${timeFilter}
+        GROUP BY t."categoryId"
+      )
+
+      -- Driven from bounds so an empty period still returns one row (category fields NULL)
+      -- carrying the dates: the client always gets the range in one round trip.
+      SELECT
+        pc."categoryId" AS "categoryId",
+        c.title,
+        pc.total,
+        pc.count,
+        ROUND(100 * pc.total / NULLIF(SUM(pc.total) OVER (), 0), 2) AS percentage,
+        b.start_day::text AS start_date,
+        (b.end_day - 1)::text AS end_date
+      FROM bounds b
+      LEFT JOIN (
+        per_category pc
+        JOIN catgories c ON c.id = pc."categoryId"
+      ) ON TRUE
+      ORDER BY pc.total DESC, c.title ASC;
+    `;
+
+    return this.repository.query(query, [userId, type]);
   }
 
   async findByPeriod(
@@ -359,22 +442,14 @@ ORDER BY
       .where('account.userId = :userId', { userId });
 
 
-    const periodDates = getPeriodDates(dto.period);
+    // Cairo calendar range, computed by Postgres (see getPeriodDates). The expressions are
+    // fixed SQL from a whitelist, never user input.
+    const range = getPeriodDates(dto.period);
 
-    if (periodDates) {
+    if (range) {
       query
-        .andWhere(
-          'transaction.transactionTime >= :startDate',
-          {
-            startDate: periodDates.startDate,
-          },
-        )
-        .andWhere(
-          'transaction.transactionTime < :endDate',
-          {
-            endDate: periodDates.endDate,
-          },
-        );
+        .andWhere(`transaction.transactionTime >= ${cairoDayStart(range.start)}`)
+        .andWhere(`transaction.transactionTime < ${cairoDayStart(range.end)}`);
     }
     if (dto.accountId) {
       query.andWhere(

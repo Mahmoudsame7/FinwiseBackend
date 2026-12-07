@@ -25,7 +25,7 @@ Local DB: Postgres on `localhost:5432`, database `FinwiseBackend` (configured in
 
 - **Money is `numeric(14,2)`**: `transactions.amount`, `accounts.balance`, `accounts.initialBalance`, with a transformer in the entity that turns Postgres's string back into a number. The DB was converted with `scripts/sql/2026-12-05-money-columns-numeric.sql`; for any column type change, run SQL like that first, because `synchronize` applies type changes by dropping and re-adding the column.
 - **Account balances are derived from transactions.** Any create/update/delete of a transaction must adjust `account.balance` inside `this.dataSource.transaction(...)`, as `TransactionService` does: reverse the old effect, apply the new one.
-- Reports and date filters use the **`Africa/Cairo`** time zone (`AT TIME ZONE 'Africa/Cairo'` in SQL). Keep new date logic consistent with that.
+- Reports and date filters use the **`Africa/Cairo`** time zone (`AT TIME ZONE 'Africa/Cairo'` in SQL). Keep new date logic consistent with that: use `CAIRO_TODAY` / `CAIRO_RANGES` / `cairoDayStart()` from `src/Utilities/Helpers/HelperFunctions.ts`, never `CURRENT_DATE` or `new Date().setHours(0)`. Worked example: `docs/Timezone.md`.
 - `synchronize: true` is on: editing an entity changes the schema on the next start and can drop columns. Be careful with renames.
 - Summary endpoints in `transaction.repository.ts` are raw SQL; check that every join is filtered by `userId`.
 - Static routes like `/transaction/period` must be declared before `/:id` in controllers.

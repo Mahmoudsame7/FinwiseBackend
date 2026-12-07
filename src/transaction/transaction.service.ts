@@ -1,5 +1,5 @@
 import { forwardRef, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { CreateTransactionDto, CreateTransactionSchema, GetTransactionDto, GetTransactionSummaryDto, SearchTransactionsDto, SmsMessageDto, TransactionPeriod, UpdateTransactionDto } from './dto/create-transaction.dto';
+import { CreateTransactionDto, CreateTransactionSchema, GetCategorySummaryDto, GetTransactionDto, GetTransactionSummaryDto, SearchTransactionsDto, SmsMessageDto, TransactionPeriod, UpdateTransactionDto } from './dto/create-transaction.dto';
 import { Transaction, TransactionType } from './entities/transaction.entity';
 import { DataSource } from 'typeorm';
 import { Account } from '../account/entities/account.entity';
@@ -153,6 +153,33 @@ export class TransactionService {
   return this.transactionRepository.findWeekPeriodSummary(userId)
 
 }
+
+  /**
+   * Each category's share of the caller's income or expense over a period, for a pie chart.
+   * Numbers come back as numbers (not Postgres numeric strings); an empty period has categories: [].
+   */
+  async findCategorySummary(userId: string, dto: GetCategorySummaryDto) {
+    const rows = await this.transactionRepository.findCategorySummary(userId, dto.period, dto.type);
+
+    const categories = rows
+      .filter((row) => row.categoryId !== null)
+      .map((row) => ({
+        categoryId: row.categoryId,
+        title: row.title,
+        total: Number(row.total),
+        count: Number(row.count),
+        percentage: Number(row.percentage),
+      }));
+
+    return {
+      period: dto.period,
+      type: dto.type,
+      startDate: rows[0]?.start_date ?? null,
+      endDate: rows[0]?.end_date ?? null,
+      total: Math.round(categories.reduce((sum, c) => sum + c.total, 0) * 100) / 100,
+      categories,
+    };
+  }
 
   async findByPeriod(
   userId: string,

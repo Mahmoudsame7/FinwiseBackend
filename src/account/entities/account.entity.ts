@@ -4,6 +4,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -17,6 +18,8 @@ export enum AccountType {
 }
 
 @Entity('accounts')
+// Every user-scoped query starts from accounts.userId.
+@Index('IDX_accounts_user', ['userId'])
 export class Account {
   @PrimaryGeneratedColumn("uuid")
   id: string;

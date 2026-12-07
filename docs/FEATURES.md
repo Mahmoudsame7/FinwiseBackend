@@ -50,7 +50,7 @@ User 1 ──── * Account 1 ──── * Transaction * ──── 1 Cate
 | `catgories` | `id`, `title` (categories are global, not per user) |
 | `refresh_tokens` | `id`, `userId`, `refreshToken`, `expiresAt` |
 
-Every table also has `createdAt` / `updatedAt`.
+Every table also has `createdAt` / `updatedAt`. Planned, not built yet: `users.timeZone`, see [§11 Time zones](#11-time-zones).
 
 ---
 
@@ -179,11 +179,11 @@ Files: [src/transaction/](../src/transaction/) — all routes require a bearer t
   "type": "income | expense",
   "categoryId": "uuid",
   "note": "optional string",
-  "transactionTime": "ISO date-time"
+  "transactionTime": "2026-12-07T10:30:00+02:00"
 }
 ```
 
-All fields except `note` are required. `accountId` and `categoryId` must be valid UUIDs, `title` must be non-empty, `amount` must be a positive number (stored as `numeric(14,2)`, so more than 2 decimals are rounded by Postgres), and `transactionTime` must be a parseable date. Anything else returns `400 Validation failed`. **Update** (`UpdateTransactionSchema`) accepts any subset of these fields with the same rules; only `note` can be set to `null`.
+All fields except `note` are required. `accountId` and `categoryId` must be valid UUIDs, `title` must be non-empty, `amount` must be a positive number (stored as `numeric(14,2)`, so more than 2 decimals are rounded by Postgres), and `transactionTime` must be an ISO 8601 date-time with `Z` or an offset (`2026-12-07T08:30:00Z`, `2026-12-07T10:30:00+02:00`, optional fractional seconds). A time with no offset (`2026-12-07T10:30:00`, which is what Dart's `toIso8601String()` gives for a local `DateTime`), an offset without a colon (`+0200`) or a missing seconds field is rejected, because Postgres would otherwise read it in the DB server's time zone. It is stored as an instant and returned in UTC (`…Z`). Anything else returns `400 Validation failed`. **Update** (`UpdateTransactionSchema`) accepts any subset of these fields with the same rules; only `note` can be set to `null`.
 
 **Balance bookkeeping** — create, update and delete each run inside one database transaction, so the balance and the transaction row change together or not at all:
 
@@ -193,7 +193,7 @@ All fields except `note` are required. `accountId` and `categoryId` must be vali
 
 ## 6. Reports and summaries
 
-All require a bearer token and return rows from raw PostgreSQL queries. Each row has `total`, `total_income`, `total_expense`, plus `period_total_income` and `period_total_expense` (the totals across every row of the response, repeated on each row). Empty buckets are returned with `0` so charts have no gaps.
+All require a bearer token and return rows from raw PostgreSQL queries. Each row has `total`, `total_income`, `total_expense`, plus `period_total_income` and `period_total_expense` (the totals across every row of the response, repeated on each row). Empty buckets are returned with `0` so charts have no gaps. Days, weeks, months and years are Cairo calendar periods (`Africa/Cairo`), whatever the database server's time zone.
 
 | Route | Buckets | Extra fields per row |
 |---|---|---|
@@ -202,13 +202,38 @@ All require a bearer token and return rows from raw PostgreSQL queries. Each row
 | `GET /transaction/year-summary` | 12 months of the current year | `month_start`, `month_end`, `month_name` |
 | `GET /transaction/all-summary` | One row per year that has transactions | `year` |
 
+**Category share (pie chart)** — `GET /transaction/category-summary` (query string, `GetCategorySummarySchema`). Each category's share of the caller's income or expense over the same periods as the summaries above, so a screen can show the bar chart and the pie side by side.
+
+| Param | Values |
+|---|---|
+| `period` | `week` (last 7 days incl. today, as `week-summary`), `month` (current calendar month), `year` (current calendar year), `all`. Default `week`. |
+| `type` | `expense` (default) or `income`. One type at a time. |
+
+Unlike the summaries above, numbers come back as numbers. Only categories with transactions in the period are listed, largest total first; an empty period returns `categories: []` with the dates still set. `percentage` is rounded to 2 decimals per category, so the list can add up to 99.99 or 100.01.
+
+```json
+{
+  "period": "week",
+  "type": "expense",
+  "startDate": "2026-12-01",
+  "endDate": "2026-12-07",
+  "total": 180.25,
+  "categories": [
+    { "categoryId": "8a8a…", "title": "Food", "total": 120.5, "count": 3, "percentage": 66.85 },
+    { "categoryId": "3e9a…", "title": "Transport", "total": 59.75, "count": 2, "percentage": 33.15 }
+  ]
+}
+```
+
+`startDate` / `endDate` are inclusive and `null` for `all`. The query uses the indexes `IDX_accounts_user` and `IDX_transactions_account_time`; on the hosted DB create them with `scripts/sql/2026-12-07-report-indexes.sql`.
+
 ## 7. Search and filtered listing
 
 **Filter by period** — `GET /transaction/period` (query string, `GetTransactionsSchema`):
 
 | Param | Values |
 |---|---|
-| `period` | `daily` (today), `weekly` (last 7 days incl. today), `monthly` (current calendar month). Omit for all time. |
+| `period` | `daily` (today), `weekly` (last 7 days incl. today), `monthly` (current calendar month), `yearly` (current calendar year), `all`. Omit for all time. Cairo calendar days, computed by Postgres. |
 | `accountId`, `categoryId`, `type` | Optional filters |
 | `page`, `limit` | Defaults `1` / `20`, max limit `100` |
 
@@ -278,7 +303,7 @@ Under [src/Utilities/](../src/Utilities/):
 | `Guards/authorize.guard.ts` | Access-token guard | Yes |
 | `Guards/refresh.guard.ts` | Refresh-token guard | Yes |
 | `user.decorator.ts` | `@User()` / `@User('userId')` param decorator | Yes |
-| `Helpers/HelperFunctions.ts` | `getPeriodDates()` for daily/weekly/monthly ranges | Yes |
+| `Helpers/HelperFunctions.ts` | Cairo calendar ranges as SQL: `REPORT_TIME_ZONE`, `CAIRO_TODAY`, `CAIRO_RANGES`, `cairoDayStart()`, and `getPeriodDates()` for `/transaction/period` | Yes |
 | `LoggingInterceptor.ts` | Logs request duration | Only on `ProductController` |
 | `RoleDecorator.ts` | `@Roles()` metadata | Declared, never enforced |
 | `Logger.ts`, `HttpExceptionFilter.ts`, `Configuration.ts`, `DatabaseConfig.ts` | Middleware, error filter, config loaders | Not wired up |
@@ -296,6 +321,30 @@ The `product` module is a Nest learning scaffold (returns placeholder strings) a
 
 Environment variables are loaded from `.env` (git-ignored) by `ConfigModule.forRoot()`: `PORT`, `DATABASE_PASSWORD`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DATABASE_URL` (hosted DB; when set it replaces the local one), `DB_SYNCHRONIZE` (optional, `true`/`false`). On Vercel, set them in the project settings.
 
+## 11. Time zones
+
+A full walk-through with a real example (how one `period=daily` request becomes UTC bounds) is in [Timezone.md](Timezone.md).
+
+**Two different questions, two different answers.**
+
+- **When did it happen?** An instant, the same everywhere. `transactionTime` is a `timestamptz` (Postgres stores it in UTC), the API requires `Z` or an offset when writing it, and returns it in UTC (`…Z`). The app converts it to the phone's time zone for display. No server time zone is involved.
+- **Which day, week, month or year does it belong to, and what is "today"?** That has no answer without a time zone: `2026-12-06T23:30:00Z` is Dec 6 in UTC but Dec 7 in Cairo. Every report and period filter answers it in **`Africa/Cairo`** (`REPORT_TIME_ZONE` in `Helpers/HelperFunctions.ts`).
+
+**Rules for new code**
+
+- Never take "today" or a day boundary from a server default: not `CURRENT_DATE` / `NOW()::date` (DB session time zone: UTC on Neon, the Mac's locally), not `new Date().setHours(0)` / `getMonth()` (Node's time zone: UTC on Vercel). Use `CAIRO_TODAY` and `CAIRO_RANGES`.
+- Filter with `cairoDayStart(...)` against the raw `transactionTime` column rather than casting each row to a date, so `IDX_transactions_account_time` is used.
+- Use IANA names (`Africa/Cairo`), never fixed offsets (`+02:00`): Egypt has daylight saving time again since 2023, so Cairo is `+02:00` in winter and `+03:00` in summer.
+
+**Planned: `users.timeZone`**
+
+Today every user's days are Cairo days. That is right while all users are in Egypt, and wrong for anyone else: a transaction at 01:00 in Dubai (23:00 Cairo) is shown by the app at 01:00 but counted in the previous day's bar and pie slice, and "today" rolls over an hour late. The fix is a per-user setting:
+
+- Column `users.timeZone` (`varchar`, IANA name, default `'Africa/Cairo'`, so nothing changes for existing users). The app sets it from the device at sign-up and the user can change it in settings. Validate it against `pg_timezone_names` (or `Intl.supportedValuesOf('timeZone')`); reject offsets like `+02:00`.
+- Reports and filters take it as a query parameter (`AT TIME ZONE $n`) in place of the `'Africa/Cairo'` literal. As a bound parameter it can't inject SQL and doesn't stop index use. `REPORT_TIME_ZONE`, `CAIRO_TODAY` and `cairoDayStart()` are the places to change, plus the remaining `'Africa/Cairo'` literals in `transaction.repository.ts` (bucket joins, `year` / `month` labels, search by `date`).
+- A stored setting rather than a per-request header from the device: a user's reports stay the same across devices and while travelling, instead of last week's chart changing when they land somewhere else.
+- `parseSms` also reads SMS dates as Cairo time (Egyptian bank messages); that can stay Cairo.
+
 ---
 
 ## Known issues
@@ -312,7 +361,7 @@ Found while documenting. Fixed since: secrets moved to `.env` (no JWT secret fal
 
 **Correctness**
 
-Fixed since: `GET /transaction/month-summary` now only counts the caller's transactions, `AccountService.update` / `remove` throw `NotFoundException`, `LoginService.refreshToken` checks for a missing token before using it, and `CreateTransactionSchema` now requires the NOT NULL fields and checks UUIDs, amounts and dates, so bad input returns `400` instead of `500`.
+Fixed since: `GET /transaction/period?period=yearly` and `period=all` returned no transactions (no date range was built for them) and `daily` / `weekly` / `monthly` used the Node server's time zone; all now use Cairo days. The summaries took "today" from the DB server's time zone; they now use Cairo too. `GET /transaction/month-summary` now only counts the caller's transactions, `AccountService.update` / `remove` throw `NotFoundException`, `LoginService.refreshToken` checks for a missing token before using it, and `CreateTransactionSchema` now requires the NOT NULL fields and checks UUIDs, amounts and dates, so bad input returns `400` instead of `500`.
 
 - `RefreshToken.userId` is declared with `@PrimaryGeneratedColumn`, making it part of a composite primary key.
 - `POST /transaction/sms` always uses the user's oldest account.

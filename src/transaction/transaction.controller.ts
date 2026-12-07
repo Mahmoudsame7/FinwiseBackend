@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, HttpStatus, HttpCode, UseGuards, Query, ParseUUIDPipe } from '@nestjs/common';
 import { TransactionService } from './transaction.service';
-import { CreateTransactionDto, CreateTransactionSchema, GetTransactionDto, GetTransactionsSchema, GetTransactionsSummarySchema, GetTransactionSummaryDto, SearchTransactionsDto, SearchTransactionsSchema, SmsMessageDto, SmsMessageSchema, UpdateTransactionDto, UpdateTransactionSchema } from './dto/create-transaction.dto';
+import { CreateTransactionDto, CreateTransactionSchema, GetCategorySummaryDto, GetCategorySummarySchema, GetTransactionDto, GetTransactionsSchema, GetTransactionsSummarySchema, GetTransactionSummaryDto, SearchTransactionsDto, SearchTransactionsSchema, SmsMessageDto, SmsMessageSchema, UpdateTransactionDto, UpdateTransactionSchema } from './dto/create-transaction.dto';
 import { Authorize } from '../Utilities/Guards/authorize.guard';
 import { User } from '../Utilities/user.decorator';
 import { ValidationPipe } from '../Utilities/validation.pipe';
@@ -97,6 +97,17 @@ export class TransactionController {
     return this.transactionService.findWeekSummary(
       userId
     );
+  }
+
+  // Pie chart: each category's share of income or expense. Declared before ':id'.
+  @Get('category-summary')
+  @UseGuards(Authorize)
+  getCategorySummary(
+    @User('userId') userId: string,
+    @Query(new ValidationPipe(GetCategorySummarySchema))
+    query: GetCategorySummaryDto,
+  ) {
+    return this.transactionService.findCategorySummary(userId, query);
   }
 
   @Get('period')

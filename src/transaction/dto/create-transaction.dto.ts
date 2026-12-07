@@ -21,8 +21,12 @@ export const CreateTransactionSchema = z.object({
     type: z.enum(TransactionType),
     categoryId: z.uuid(),
     note: z.string().nullable().optional(),
-    transactionTime: z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
-      message: 'transactionTime must be a valid date',
+    // ISO 8601 with `Z` or an offset (2026-12-07T08:30:00Z, 2026-12-07T10:30:00+02:00).
+    // Without one, Postgres would read the time in the DB server's time zone, so the same
+    // request would be saved as a different instant locally and on the hosted DB.
+    transactionTime: z.iso.datetime({
+      offset: true,
+      error: 'transactionTime must be an ISO 8601 date-time with Z or an offset, e.g. 2026-12-07T10:30:00+02:00',
     }),
 })
 
@@ -61,12 +65,28 @@ export const GetTransactionsSummarySchema = z.object({
   period: z.enum(TransactionPeriod),
 });
 
+// Periods of GET /transaction/category-summary, matching the bar-chart summaries:
+// week = week-summary, month = month-summary, year = year-summary, all = all-summary.
+export enum CategorySummaryPeriod {
+  WEEK = 'week',
+  MONTH = 'month',
+  YEAR = 'year',
+  ALL = 'all',
+}
+
+export const GetCategorySummarySchema = z.object({
+  period: z.enum(CategorySummaryPeriod).default(CategorySummaryPeriod.WEEK),
+  // A pie of income and expense together means nothing, so one type at a time.
+  type: z.enum(TransactionType).default(TransactionType.EXPENSE),
+});
+
 export const  UpdateTransactionSchema = CreateTransactionSchema.partial()
 
 
 export type SmsMessageDto = z.infer<typeof SmsMessageSchema>
 export type SearchTransactionsDto = z.infer<typeof SearchTransactionsSchema>
 export type GetTransactionSummaryDto = z.infer<typeof GetTransactionsSummarySchema>
+export type GetCategorySummaryDto = z.infer<typeof GetCategorySummarySchema>
 export type GetTransactionDto = z.infer<typeof GetTransactionsSchema>
 export type CreateTransactionDto = z.infer<typeof CreateTransactionSchema>
 export type UpdateTransactionDto = z.infer<typeof UpdateTransactionSchema>
