@@ -17,6 +17,9 @@ export class TransactionService {
     private readonly transactionRepository:TransactionRepository, private readonly dataSource: DataSource, @Inject(forwardRef(() => AccountService)) private readonly accountService: AccountService, private readonly categoryService: CategoryService) { }
 
   async create(userId: string, dto: CreateTransactionDto) {
+    // Only an app default or one of the caller's own categories.
+    await this.categoryService.assertUsableByUser(userId, dto.categoryId);
+
     return this.dataSource.transaction(async (manager) => {
 
       // 1. Get account and verify ownership
@@ -210,6 +213,10 @@ async searchTransactions(
     transactionId: string,
     dto: UpdateTransactionDto,
   ) {
+    if (dto.categoryId) {
+      await this.categoryService.assertUsableByUser(userId, dto.categoryId);
+    }
+
     return this.dataSource.transaction(async (manager) => {
 
       // 1. Get existing transaction

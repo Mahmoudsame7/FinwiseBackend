@@ -1,20 +1,24 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
 import { CategoryController } from './category.controller';
+import { UserCategoryController } from './user-category.controller';
 import { CategoryService } from './category.service';
 
-describe('CategoryController', () => {
-  let controller: CategoryController;
+describe('Category controllers', () => {
+  let module: TestingModule;
 
   beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [CategoryController],
-      providers: [CategoryService],
+    module = await Test.createTestingModule({
+      controllers: [CategoryController, UserCategoryController],
+      providers: [
+        { provide: CategoryService, useValue: {} },
+        { provide: JwtService, useValue: {} },
+      ],
     }).compile();
-
-    controller = module.get<CategoryController>(CategoryController);
   });
 
   it('should be defined', () => {
-    expect(controller).toBeDefined();
+    expect(module.get(CategoryController)).toBeDefined();
+    expect(module.get(UserCategoryController)).toBeDefined();
   });
 });

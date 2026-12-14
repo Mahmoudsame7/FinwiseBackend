@@ -40,6 +40,7 @@ All dates in reports are bucketed in the **`Africa/Cairo`** time zone.
 
 ```
 User 1 ──── * Account 1 ──── * Transaction * ──── 1 Category
+User 1 ──── * Category   (custom categories; defaults have no user)
 ```
 
 | Table | Key columns |
@@ -47,7 +48,7 @@ User 1 ──── * Account 1 ──── * Transaction * ──── 1 Cate
 | `users` | `id` (uuid), `email` (unique), `password` (bcrypt hash), `firstName`, `lastName`, `mobileNumber`, `dateOfBirth` |
 | `accounts` | `id`, `userId` → users (cascade delete), `name`, `type` (`cash` \| `bank_account`), `initialBalance`, `balance` (both `numeric(14,2)`) |
 | `transactions` | `id`, `accountId` → accounts (cascade delete), `type` (`income` \| `expense`), `title`, `amount` (`numeric(14,2)`), `note`, `categoryId` → categories (restrict delete), `transactionTime` (timestamptz) |
-| `catgories` | `id`, `title` (categories are global, not per user) |
+| `catgories` | `id`, `title`, `userId` → users (nullable, cascade delete): `NULL` = app default category shared by everyone, set = a user's own category |
 | `refresh_tokens` | `id`, `userId`, `refreshToken`, `expiresAt` |
 
 Every table also has `createdAt` / `updatedAt`. Planned, not built yet: `users.timeZone`, see [§11 Time zones](#11-time-zones).
@@ -147,15 +148,45 @@ Every read/update/delete is scoped to the caller's `userId`, so users cannot see
 
 ## 4. Categories
 
-Files: [src/category/](../src/category/) — no authentication; categories are shared by all users.
+Files: [src/category/](../src/category/). There are two kinds of category, told apart by `catgories.userId`:
+
+- **Default categories** (`userId` `NULL`) come with the app and every user sees them. Managed through `/category`, which has no authentication.
+- **User categories** (`userId` set) are created by one user and visible only to them. Managed through `/user-category` ([user-category.controller.ts](../src/category/user-category.controller.ts)), which requires a token.
+
+A transaction's `categoryId` must be a default or one of the caller's own categories: `POST` / `PATCH /transaction` return `404 Category not found` otherwise. The SMS import only uses defaults (`Salary`, `Uncategorized`).
+
+**Default categories** — `/category`, body `{ "title": "string" }`:
 
 | Method | Route | Description |
 |---|---|---|
-| `POST` | `/category` | Create a category — body `{ "title": "string" }` |
-| `GET` | `/category` | List all categories |
-| `GET` | `/category/:id` | Get a category (`404` if missing) |
-| `PATCH` | `/category/:id` | Rename a category |
-| `DELETE` | `/category/:id` | Delete a category (blocked by the DB if transactions use it) |
+| `POST` | `/category` | Create a default category |
+| `GET` | `/category` | List default categories (user categories are not included) |
+| `GET` | `/category/:id` | Get a default category (`404` if missing or a user category) |
+| `PATCH` | `/category/:id` | Rename a default category |
+| `DELETE` | `/category/:id` | Delete a default category (`409` if transactions use it) |
+
+**User categories** — `/user-category`, `Authorization: Bearer <access token>`. `title` is trimmed, 1–100 characters (`400 Validation failed` otherwise); `:id` must be a UUID (`400`).
+
+| Method | Route | Description |
+|---|---|---|
+| `POST` | `/user-category` | Create a category owned by the caller — body `{ "title": "Gym" }`. `200` with the category |
+| `GET` | `/user-category` | The caller's own categories, by title |
+| `GET` | `/user-category/available` | Defaults then the caller's own, each by title, each with `isDefault` — for a category picker |
+| `GET` | `/user-category/:id` | One of the caller's categories (`404` for a default or another user's) |
+| `PATCH` | `/user-category/:id` | Rename — body `{ "title": "string" }` |
+| `DELETE` | `/user-category/:id` | Delete — returns `{ "deleted": true }`; `409` if transactions use it (move or delete them first) |
+
+Titles are unique per user, case-insensitively, and can't repeat a default's title: creating or renaming to `food` when `Food` is a default, or to a title the user already has, returns `409`. Different users can use the same title. Deleting a user deletes their categories (`ON DELETE CASCADE`).
+
+```json
+// GET /user-category/available
+[
+  { "id": "8a8a…", "title": "Food", "userId": null, "isDefault": true, "createdAt": "…", "updatedAt": "…" },
+  { "id": "51c2…", "title": "Gym", "userId": "e0f1…", "isDefault": false, "createdAt": "…", "updatedAt": "…" }
+]
+```
+
+Hosted DB (no `synchronize`): run [scripts/sql/2026-12-14-user-categories.sql](../scripts/sql/2026-12-14-user-categories.sql) before deploying.
 
 ## 5. Transactions
 
@@ -356,7 +387,7 @@ Found while documenting. Fixed since: secrets moved to `.env` (no JWT secret fal
 - `GET /users/:id` requires a token but does not check that the caller is that user, so any logged-in user can read any other user. `PATCH /users/:id` has no auth guard at all, so anyone can change any user.
 - `POST /users` returns `409 Email already exists`, which reveals whether an email is registered. Neither `/login` nor `/users` is rate-limited, so both can be hit with unlimited guesses.
 - `POST /refresh-token` (the `RefreshTokenController`) is unauthenticated and lets anyone insert rows into `refresh_tokens`.
-- Category routes have no auth.
+- Default category routes (`/category`) have no auth, so anyone can create, rename or delete default categories. `/user-category` is authenticated.
 - `/login` body validation is commented out.
 
 **Correctness**
