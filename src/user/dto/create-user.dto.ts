@@ -9,7 +9,20 @@ export const createUserSchema = z.object({
   dateOfBirth: z.coerce.date()
 });
 
-export const updateUserSchema = createUserSchema.partial();
+// Profile update: no password here (PATCH /users/:id/password checks the current one).
+// Unknown keys (id, password, …) are stripped by Zod, so they never reach the entity.
+export const updateUserSchema = createUserSchema.omit({ password: true }).partial();
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1),
+    newPassword: z.string().min(8).max(72), // bcrypt ignores bytes past 72
+  })
+  .refine((d) => d.currentPassword !== d.newPassword, {
+    message: 'New password must be different from the current one',
+    path: ['newPassword'],
+  });
 
 export type CreateUserDto = z.infer<typeof createUserSchema>;
 export type UpdateUserDto = z.infer<typeof updateUserSchema>;
+export type ChangePasswordDto = z.infer<typeof changePasswordSchema>;

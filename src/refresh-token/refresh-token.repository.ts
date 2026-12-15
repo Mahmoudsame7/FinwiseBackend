@@ -32,6 +32,10 @@ export class RefreshTokenRepository {
     return (result.affected ?? 0) > 0;
   }
 
+  async deleteAllForUser(userId: string): Promise<void> {
+    await this.repository.delete({ userId });
+  }
+
   async deleteExpiredForUser(userId: string): Promise<void> {
     await this.repository.delete({ userId, expiresAt: LessThan(new Date()) });
   }

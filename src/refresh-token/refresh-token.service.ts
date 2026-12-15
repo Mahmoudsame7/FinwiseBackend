@@ -22,6 +22,11 @@ export class RefreshTokenService {
   }
 
 
+  /** Logs the user out everywhere: none of their refresh tokens work any more. */
+  revokeAllForUser(userId: string) {
+    return this.refreshTokenRepository.deleteAllForUser(userId);
+  }
+
   findOne(refreshToken: string) {
     return this.refreshTokenRepository.findByToken(refreshToken);
   }

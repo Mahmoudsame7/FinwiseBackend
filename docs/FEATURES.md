@@ -62,8 +62,9 @@ Files: [src/user/](../src/user/)
 | Method | Route | Auth | Description |
 |---|---|---|---|
 | `POST` | `/users` | none | Register a new user |
-| `GET` | `/users/:id` | access token | Get a user by id (password hash removed) |
-| `PATCH` | `/users/:id` | none | Update a user (password hash removed) |
+| `GET` | `/users/:id` | access token, own id | Get your own user (password hash removed) |
+| `PATCH` | `/users/:id` | access token, own id | Update your own profile (password hash removed) |
+| `PATCH` | `/users/:id/password` | access token | Change your own password |
 
 **Register** — body validated by `createUserSchema`:
 
@@ -83,7 +84,19 @@ Behavior:
 - Lowercases the email and hashes the password with bcrypt (cost 12).
 - Logs the user in immediately: returns `{ user, accessToken, refreshToken }` (without `password`) and stores the refresh token.
 
-**Update** — any subset of the register fields. Checks the new email is not taken and re-hashes a new password. Returns `404 User not found` if the user does not exist.
+**Change password** — `PATCH /users/:id/password`, body `{ "currentPassword": "string", "newPassword": "8–72 chars, different from current" }` (`changePasswordSchema`). `:id` must be the caller's own id from the access token.
+
+| Result | Status |
+|---|---|
+| Changed — returns `{ "message": "Password changed", "accessToken", "refreshToken" }` | `200` |
+| Bad body (new password too short/long or same as current) or `:id` not a UUID | `400` |
+| Wrong `currentPassword` | `401 Current password is incorrect` |
+| No token, or `:id` is someone else | `403` |
+| User no longer exists | `404` |
+
+On success every refresh token the user had is revoked, so other devices are logged out at their next refresh (within 1 minute, when their access token expires). The response carries a fresh token pair for the device that made the change; store it in place of the old one.
+
+**Update** — any subset of the register fields except `password` (`updateUserSchema`); use `PATCH /users/:id/password` to change it. Other keys, `password` and `id` included, are dropped. The email is lowercased and must not be taken (`409`). `GET` and `PATCH /users/:id` return `403` when `:id` isn't the caller's own id, `400` for a non-UUID id or invalid fields, `404 User not found` if the user does not exist.
 
 ## 2. Login and JWT authentication
 
@@ -380,11 +393,10 @@ Today every user's days are Cairo days. That is right while all users are in Egy
 
 ## Known issues
 
-Found while documenting. Fixed since: secrets moved to `.env` (no JWT secret fallbacks left), the password hash is stripped from every user response, and login returns the same response, with the same timing, for an unknown email and a wrong password.
+Found while documenting. Fixed since: `GET` / `PATCH /users/:id` now need a token for that same user (anyone could change any user, password included), secrets moved to `.env` (no JWT secret fallbacks left), the password hash is stripped from every user response, and login returns the same response, with the same timing, for an unknown email and a wrong password.
 
 **Security**
 - An old Postgres password is still in git history (commented out in `app.module.ts` in commits `f11ec6d` and `6e6d371`), and the repo has a GitHub remote. Change that database password if it is still in use.
-- `GET /users/:id` requires a token but does not check that the caller is that user, so any logged-in user can read any other user. `PATCH /users/:id` has no auth guard at all, so anyone can change any user.
 - `POST /users` returns `409 Email already exists`, which reveals whether an email is registered. Neither `/login` nor `/users` is rate-limited, so both can be hit with unlimited guesses.
 - `POST /refresh-token` (the `RefreshTokenController`) is unauthenticated and lets anyone insert rows into `refresh_tokens`.
 - Default category routes (`/category`) have no auth, so anyone can create, rename or delete default categories. `/user-category` is authenticated.

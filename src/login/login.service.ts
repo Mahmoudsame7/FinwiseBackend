@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { LoginRequestDto } from './dto/loginRequest.dto';
 import * as bcrypt from 'bcrypt';
 import { UsersService } from '../user/user.service';
@@ -18,11 +18,11 @@ export class LoginService {
   
   async login(loginDto: LoginRequestDto) {
      
-     const user = await this.usersService.findByEmail(loginDto.email);
+    const user = await this.usersService.findByEmail(loginDto.email);
     const passwordMatch = await bcrypt.compare(loginDto.password, user?.password ?? DUMMY_HASH);
 
     if (!user || !passwordMatch) {
-       throw new UnauthorizedException('Invalid credentials');
+      throw new UnauthorizedException('Invalid credentials');
     }
         
 

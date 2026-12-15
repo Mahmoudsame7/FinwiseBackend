@@ -1,11 +1,13 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { UsersRepository } from './user.repository';
-import { UpdateUserDto,CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto,CreateUserDto, ChangePasswordDto } from './dto/create-user.dto';
 import { JwtService } from '@nestjs/jwt';
 import { RefreshTokenService } from '../refresh-token/refresh-token.service';
 import { REFRESH_TOKEN_EXPIRES_IN, REFRESH_TOKEN_TTL_MS } from '../refresh-token/refresh-token.constants';
@@ -63,12 +65,43 @@ export class UsersService {
       dateOfBirth: createUserDto.dateOfBirth,
     });
 
-     const accessToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email },{secret: process.env.JWT_SECRET});
-     const refreshToken = this.jwtService.sign({ userId: createdUser.id,email: createdUser.email }, { expiresIn: REFRESH_TOKEN_EXPIRES_IN, jwtid: randomUUID(), secret: process.env.JWT_REFRESH_SECRET });
-
-    await this.refreshTokenService.create({ userId: createdUser.id, refreshToken: refreshToken, expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS) });
+    const tokens = await this.issueTokens(createdUser.id, createdUser.email);
     let {password , ...safe} = createdUser
-    return  { user: safe, accessToken: accessToken, refreshToken: refreshToken };
+    return  { user: safe, ...tokens };
+  }
+
+  /**
+   * Checks the current password, stores the new hash, and logs the user out of every
+   * other device (all refresh tokens revoked). Returns a fresh token pair for this one.
+   */
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.usersRepository.findById(userId);
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const matches = await bcrypt.compare(dto.currentPassword, user.password);
+    if (!matches) {
+      throw new BadRequestException('Current password is incorrect');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+    await this.usersRepository.update(userId, { password: passwordHash });
+
+    await this.refreshTokenService.revokeAllForUser(userId);
+    const tokens = await this.issueTokens(user.id, user.email);
+
+    return { message: 'Password changed', ...tokens };
+  }
+
+  private async issueTokens(userId: string, email: string) {
+    const accessToken = this.jwtService.sign({ userId, email }, { secret: process.env.JWT_SECRET });
+    const refreshToken = this.jwtService.sign({ userId, email }, { expiresIn: REFRESH_TOKEN_EXPIRES_IN, jwtid: randomUUID(), secret: process.env.JWT_REFRESH_SECRET });
+
+    await this.refreshTokenService.create({ userId, refreshToken, expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS) });
+
+    return { accessToken, refreshToken };
   }
 
 
@@ -83,6 +116,11 @@ async updateUser(
     throw new NotFoundException('User not found');
   }
 
+  // Emails are stored lowercase (see createUser).
+  if (data.email) {
+    data = { ...data, email: data.email.toLowerCase() };
+  }
+
   if (
     data.email &&
     data.email !== existingUser.email
@@ -93,14 +131,6 @@ async updateUser(
     if (userWithEmail) {
       throw new ConflictException('Email already exists');
     }
-  }
-
-  if (data.password) {
-    const passwordHash = await bcrypt.hash(
-      data.password,
-      12,
-    );
-    data.password = passwordHash;
   }
 
   const updatedUser = await this.usersRepository.update(
